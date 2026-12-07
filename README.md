@@ -1,4 +1,4 @@
-# AI-TRUST – Proof of Concept v1.1
+# AI-TRUST – Proof of Concept v1.2
 
 > **AI-TRUST – PoC dimostrativa | Dati interamente sintetici | Non destinata a valutazioni reali dei sistemi IA**
 >
@@ -33,7 +33,7 @@ normativo.
 
 ```text
 ai-trust-poc/
-├── app.py               # Streamlit: navigazione, componenti grafici, rendering delle 9 viste
+├── app.py               # Streamlit: navigazione, componenti grafici, rendering delle 6 viste
 ├── synthetic_data.py    # Dati sintetici deterministici (sistemi, dossier, 12 recensioni, prove)
 ├── logic.py             # Funzioni pure: validazione, filtri, indicatori, sintesi pubbliche, workflow
 ├── test_logic.py        # Test automatici (unittest)
@@ -51,21 +51,23 @@ Funzioni principali di `logic.py`: `validate_dataset`, `filter_reviews`, `filter
 `build_public_review_view`, `build_public_summary`, `validate_experiments`, `wilson_interval`,
 `summarize_experiments`, `compute_trust_score`.
 
-## 4. Le nove viste
+## 4. Le sei viste
 
-| Gruppo | Vista | Contenuto |
-|---|---|---|
-| Presentazione | **Home** | Missione, significato della certificazione metodologica, diagramma del processo, 4 indicatori calcolati, accesso alle sezioni per prospettiva (utilizzatore, revisore, lettore). |
-| Area interna simulata | **Anagrafica sistemi** | Elenco alfabetico, filtri per tipologia e funzionalità, scheda del sistema, informazioni dichiarate dal fornitore (classificazione AI Act, documentazione, metriche, limitazioni, collegamento al Bugiardino), fonti e limiti informativi. |
-| | **Scheda di recensione** | Le sei sezioni A–F del questionario in sola lettura, con i conflitti di interesse dichiarati nella sezione C; la sezione D separa valutazioni soggettive, errori osservati, verifiche effettuate, correzioni necessarie. |
-| | **Repository recensioni** | Tabella delle 12 recensioni, 6 filtri combinabili, conteggio risultati, dettaglio del record, gestione del caso "nessun risultato". |
-| | **Workflow di validazione** | Sei fasi con stato derivato dal record, timeline, esiti dei controlli, richiesta di integrazione, decisione simulata, perimetro della validazione. |
-| | **Dashboard / Osservatorio** | Indicatori e grafici descrittivi filtrabili; aree separate *Percezioni degli utilizzatori* e *Risultati delle verifiche*; casi "percezione positiva / errore verificato". |
-| Consultazione | **Catalogo pubblico** | Riquadro «Come sono verificate queste recensioni», ricerca e filtri, sintesi pubblica deterministica per sistema (solo recensioni pubblicate), esperienze pubblicate con conflitti di interesse, blocco separato con le prove di laboratorio, avvertenza metodologica sempre visibile. |
-| | **Prove sperimentali e Trust Score** | Un sistema alla volta: risultati per dimensione con intervallo di confidenza, Trust Score in bozza (o motivi per cui non è calcolabile), prove registrate, protocolli, metodo di calcolo. |
-| | **Metodo e limiti della PoC** | Finalità, tipi di evidenza, stati editoriali, verifica delle recensioni, dossier fittizio, soluzione di riferimento C1–C3, regole, limiti, quadro normativo, architettura PoC vs futura piattaforma. |
+La versione 1.2 semplifica l'interfaccia per facilitare la discussione nel gruppo di progetto: le otto viste
+del brief originale (più quella sulle prove) sono accorpate in sei. Nessun concetto è stato rimosso; dati,
+logica e test sono invariati.
 
-La separazione delle viste per ruolo è **dimostrativa**: non esiste autenticazione né controllo degli accessi.
+| Area | Vista | Contenuto | Accorpa |
+|---|---|---|---|
+| Per il pubblico | **Home** | Che cos'è AI-TRUST, principi, processo, 4 indicatori calcolati, percorso consigliato per la demo. | Home |
+| | **Catalogo pubblico** | Riquadro «Come sono verificate queste recensioni», ricerca e filtri, scheda del sistema (con informazioni dichiarate dal fornitore), sintesi deterministica sulle sole recensioni pubblicate, esperienze pubblicate con conflitti di interesse, rimando alle prove di laboratorio. | Catalogo, Anagrafica sistemi |
+| | **Prove e Trust Score** | Un sistema alla volta: risultati per dimensione con intervallo di confidenza, Trust Score in bozza o motivi per cui non è calcolabile, prove registrate, protocolli e metodo. | — |
+| | **Metodo** | Principi e regole, caso di prova (dossier e soluzione di riferimento), quadro normativo, PoC e piattaforma futura. | Metodo e limiti |
+| Area redazione (simulata) | **Recensioni** | Tabella con filtri combinabili; per la recensione selezionata, schede «Scheda A–F» (sola lettura) e «Percorso di validazione» (fasi, timeline, controlli, decisione simulata). | Repository, Scheda di recensione, Workflow |
+| | **Osservatorio** | Indicatori filtrabili; percezioni degli utilizzatori e risultati delle verifiche in aree separate; casi «percezione positiva, errore verificato». | Dashboard / Osservatorio (ridotta) |
+
+La separazione tra area pubblica e redazione è **dimostrativa**: non esiste autenticazione né controllo degli
+accessi.
 
 ## 5. Installazione e avvio
 
