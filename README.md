@@ -1,4 +1,4 @@
-# AI-TRUST – Proof of Concept v1.2
+# AI-TRUST – Proof of Concept v1.3
 
 > **AI-TRUST – PoC dimostrativa | Dati interamente sintetici | Non destinata a valutazioni reali dei sistemi IA**
 >
@@ -8,8 +8,8 @@
 
 Fornire al gruppo di progetto (e, successivamente, a potenziali partner istituzionali e tecnologici) un oggetto
 concreto, navigabile e interattivo su cui discutere l'architettura informativa e le regole metodologiche di
-AI-TRUST. La PoC non è la piattaforma definitiva né un MVP: tutte le interazioni sono di consultazione,
-selezione, navigazione e filtraggio su dati sintetici precaricati.
+AI-TRUST. La PoC non è la piattaforma definitiva né un MVP: le interazioni sono di consultazione, esplorazione
+di grafici interattivi, filtraggio e un **inserimento simulato** di recensioni che non salva nulla.
 
 ## 2. Contesto del progetto
 
@@ -29,12 +29,23 @@ bozza, benchmark e red teaming, separazione tra recensioni e risultati speriment
 trasparenza sulla verifica delle recensioni (Codice del consumo), informazioni dichiarate dal fornitore e quadro
 normativo.
 
+La versione 1.3 rende la PoC più divulgativa e interattiva:
+
+- **grafici interattivi** (Altair) al posto delle tabelle, con tooltip e legende cliccabili;
+- spiegazione in tre passi di come funzionano le **verifiche** (caso di prova, tre domande, controllo della
+  redazione) e linguaggio semplice (es. «Solo racconto», «Con allegati», «Test sul caso di prova»);
+- nuova vista **Lascia una recensione**: modulo guidato con stelle, controlli automatici (campi obbligatori,
+  data, conflitti di interesse, dati personali) e passaggio della recensione nella coda della redazione;
+- un **quiz** in Home («ti fideresti?») che mostra la differenza tra opinione e verifica;
+- grafico **«La fiducia corrisponde alla realtà?»** nell'Osservatorio;
+- dataset ampliato a **6 sistemi e 48 recensioni**; le recensioni R01–R12 restano il nucleo di riferimento.
+
 ## 3. Architettura del codice
 
 ```text
 ai-trust-poc/
-├── app.py               # Streamlit: navigazione, componenti grafici, rendering delle 6 viste
-├── synthetic_data.py    # Dati sintetici deterministici (sistemi, dossier, 12 recensioni, prove)
+├── app.py               # Streamlit: navigazione, grafici interattivi, rendering delle 7 viste
+├── synthetic_data.py    # Dati sintetici deterministici (6 sistemi, dossier, 48 recensioni, 11 prove)
 ├── logic.py             # Funzioni pure: validazione, filtri, indicatori, sintesi pubbliche, workflow
 ├── test_logic.py        # Test automatici (unittest)
 ├── requirements.txt
@@ -49,29 +60,28 @@ Funzioni principali di `logic.py`: `validate_dataset`, `filter_reviews`, `filter
 `get_published_reviews`, `get_approved_reviews`, `calculate_kpis`, `summarize_subjective_ratings`,
 `summarize_verification_results`, `find_perception_gaps`, `workflow_stage_states`,
 `build_public_review_view`, `build_public_summary`, `validate_experiments`, `wilson_interval`,
-`summarize_experiments`, `compute_trust_score`.
+`summarize_experiments`, `compute_trust_score`, `perception_evidence_points`, `reviews_per_month`,
+`validate_submission`, `build_submission`.
 
-## 4. Le sei viste
+## 4. Le sette viste
 
-La versione 1.2 semplifica l'interfaccia per facilitare la discussione nel gruppo di progetto: le otto viste
-del brief originale (più quella sulle prove) sono accorpate in sei. Nessun concetto è stato rimosso; dati,
-logica e test sono invariati.
-
-| Area | Vista | Contenuto | Accorpa |
-|---|---|---|---|
-| Per il pubblico | **Home** | Che cos'è AI-TRUST, principi, processo, 4 indicatori calcolati, percorso consigliato per la demo. | Home |
-| | **Catalogo pubblico** | Riquadro «Come sono verificate queste recensioni», ricerca e filtri, scheda del sistema (con informazioni dichiarate dal fornitore), sintesi deterministica sulle sole recensioni pubblicate, esperienze pubblicate con conflitti di interesse, rimando alle prove di laboratorio. | Catalogo, Anagrafica sistemi |
-| | **Prove e Trust Score** | Un sistema alla volta: risultati per dimensione con intervallo di confidenza, Trust Score in bozza o motivi per cui non è calcolabile, prove registrate, protocolli e metodo. | — |
-| | **Metodo** | Principi e regole, caso di prova (dossier e soluzione di riferimento), quadro normativo, PoC e piattaforma futura. | Metodo e limiti |
-| Area redazione (simulata) | **Recensioni** | Tabella con filtri combinabili; per la recensione selezionata, schede «Scheda A–F» (sola lettura) e «Percorso di validazione» (fasi, timeline, controlli, decisione simulata). | Repository, Scheda di recensione, Workflow |
-| | **Osservatorio** | Indicatori filtrabili; percezioni degli utilizzatori e risultati delle verifiche in aree separate; casi «percezione positiva, errore verificato». | Dashboard / Osservatorio (ridotta) |
+| Area | Vista | Contenuto |
+|---|---|---|
+| Per tutti | **Inizia qui** | Che cos'è AI-TRUST in tre concetti (opinioni, verifiche, prove di laboratorio), quiz «ti fideresti?», 4 indicatori, punti di partenza. |
+| | **Esplora i sistemi** | Scelta del sistema (ordine alfabetico) e cinque schede: in breve, cosa dicono gli utenti (grafici delle stelle e dei giudizi), cosa ha verificato la redazione (spiegazione in tre passi e grafico degli esiti), recensioni pubblicate filtrabili per settore, scheda del sistema con informazioni dichiarate dal fornitore. |
+| | **Lascia una recensione** | Modulo guidato in cinque passi (simulato, nessun salvataggio); controlli automatici; la recensione entra nella coda della redazione con stato «Inviata» e criteri «non controllabili». |
+| | **Prove di laboratorio** | Benchmark e red teaming spiegati in breve; grafico dei risultati con intervallo di incertezza; Trust Score in bozza o motivi per cui non è calcolabile; esiti prova per prova; metodo. |
+| | **Come funziona** | Idee chiave e diagramma del processo, caso di prova con le tre domande, glossario, regole di verifica, quadro normativo e limiti. |
+| Area redazione (simulata) | **Recensioni ricevute** | Grafici per stato e per mese; tabella filtrabile in cui si **clicca una riga** per aprire scheda e percorso di validazione (fasi, linea del tempo interattiva, controlli, decisione). Include le recensioni inserite nella sessione. |
+| | **Osservatorio** | Indicatori filtrabili; grafico a bolle «percezione vs verifica» con la «zona sorpresa»; verifiche, opinioni, tipi di evidenza e familiarità con l'IA. |
 
 La separazione tra area pubblica e redazione è **dimostrativa**: non esiste autenticazione né controllo degli
 accessi.
 
 ## 5. Installazione e avvio
 
-Requisiti: Python 3.10+ e Streamlit 1.54 o successivo (verificato con Python 3.12.8 e Streamlit 1.54.0).
+Requisiti: Python 3.10+, Streamlit 1.54 o successivo e Altair 5.4+ (verificato con Python 3.12.8,
+Streamlit 1.54.0 e Altair 6.0).
 
 ```bash
 cd ai-trust-poc
@@ -90,44 +100,57 @@ python -m unittest -v
 python -m compileall app.py synthetic_data.py logic.py test_logic.py
 ```
 
-I 61 test coprono: validità del dataset, unicità degli identificativi, integrità dei riferimenti, distribuzioni
+I 78 test coprono: validità del dataset, unicità degli identificativi, integrità dei riferimenti, distribuzioni
 di profili e stati, corrispondenza con la matrice di riferimento, filtri singoli/combinati/vuoti, esclusione
 delle recensioni non pubblicate, indicatori, conteggio delle verifiche, gestione dei criteri NV, valori
 mancanti, sottoinsiemi vuoti, stati del workflow, assenza di note interne nelle sintesi pubbliche, conflitti di
-interesse, validità delle prove sperimentali, intervalli di Wilson, esclusione delle prove in corso, valori del
-Trust Score, casi non calcolabili, indipendenza del Trust Score dalle recensioni.
+interesse, prove sperimentali, intervalli di Wilson, valori del Trust Score, dataset ampliato, dati per i
+grafici e inserimento simulato (campi obbligatori, date future, conflitti, dati personali).
 
-Valori di riferimento verificati dai test sul dataset non filtrato:
+Valori di riferimento del **nucleo R01–R12** (matrice del brief, invariati):
 
 | Indicatore | Valore |
 |---|---|
-| Sistemi | 3 |
+| Sistemi del nucleo | 3 |
 | Recensioni | 12 |
 | Approvate (incluse le pubblicate) | 8 |
 | Pubblicate | 6 (2 per sistema) |
 | Pubblicate con almeno un criterio verificato | 4 |
 | Controlli sui criteri nelle pubblicate | 11 (8 soddisfatti, 3 con errore) |
-| Trust Score sperimentale (bozza) | LexiAI 72 (53–86), BandoAssist 84 (65–94), DocuMind non calcolabile |
+
+Valori di riferimento del **dataset completo** (v1.3):
+
+| Indicatore | Valore |
+|---|---|
+| Sistemi / recensioni | 6 / 48 (8 per sistema) |
+| Approvate (incluse le pubblicate) / pubblicate | 35 / 30 (5 per sistema) |
+| Pubblicate con almeno un criterio verificato | 22 |
+| Controlli sui criteri nelle pubblicate | 60 (41 corretti, 19 con errore) |
+| Trust Score sperimentale (bozza) | LexiAI 72 (53–86), BandoAssist 84 (65–94), ScriviPA 74 (55–87), FondiFacile 70; DocuMind e TabulaAI non calcolabili |
 
 ## 7. Dataset sintetico
 
-Tutto in `synthetic_data.py`, scritto a mano e deterministico (nessuna generazione casuale).
+Tutto in `synthetic_data.py`, deterministico (nessuna generazione casuale). Le recensioni R01–R12 sono scritte
+a mano; R13–R48 sono descritte da una riga compatta e completate con testi standard per criterio e per sistema.
 
-- **Sistemi** (fittizi): LexiAI Demo 1.2, BandoAssist Demo 2.0, DocuMind Demo 1.5, con fornitori fittizi.
+- **Sistemi** (fittizi): LexiAI Demo 1.2, BandoAssist Demo 2.0, DocuMind Demo 1.5 (nucleo) e, dalla v1.3,
+  ScriviPA Demo 3.1, FondiFacile Demo 0.9, TabulaAI Demo 2.3, con fornitori fittizi.
 - **Caso d'uso** UC-01: verifica dell'ammissibilità di un progetto rispetto a un bando simulato.
 - **Dossier**: D1 Bando, D2 Rettifica, D3 FAQ, D4 Profilo del progetto, tutti marcati come fittizi.
 - **Soluzione di riferimento**: criteri C1 Scadenza, C2 Partenariato, C3 Documentazione e tabella attesa.
-- **12 recensioni** (R01–R12), 4 per sistema, 4 per livello di familiarità con l'IA; la competenza di
+- **Nucleo di 12 recensioni** (R01–R12), 4 per sistema, 4 per livello di familiarità con l'IA; la competenza di
   dominio è rilevata separatamente. Distribuzione: 6 Pubblicate, 2 Approvate, 2 Inviate, 1 In revisione,
   1 Integrazione richiesta. Esiti dei criteri come da matrice di progetto (OK / ER / NV).
-- Casi intenzionali di **percezione positiva con errore verificato**: R01 (C2), R06 (C2), R09 (C1).
+- **36 recensioni aggiuntive** (R13–R48): 4 per ciascun sistema del nucleo e 8 per ciascun nuovo sistema,
+  con stati, evidenze, settori (anche «Libera professione») e conflitti di interesse variati.
+- Casi intenzionali di **percezione positiva con errore verificato**: R01, R06, R09 nel nucleo; in totale 10.
 - Valori mancanti espliciti (`None`) in alcune valutazioni, nel tempo di utilizzo e nella gravità.
 - **Conflitti di interesse** dichiarati: R05 (rapporto commerciale con il fornitore, pubblicata con
   indicazione) e R11 (incentivo per la recensione, ancora da esaminare).
 - **Informazioni del fornitore** per ogni sistema, marcate come dichiarate e non verificate.
 - **Prove sperimentali**: protocolli P-BM-01 (benchmark, criteri C1–C3) e P-RT-01 (red teaming, casi RT1–RT2);
-  sei prove EXP-01…EXP-06, 10 esecuzioni per item. La prova di red teaming su DocuMind è «In corso» ed è
-  esclusa dal calcolo: per questo il suo Trust Score non è calcolabile.
+  undici prove EXP-01…EXP-11, 10 esecuzioni per item. La prova di red teaming su DocuMind è «In corso» e
+  TabulaAI non ha ancora una prova di red teaming: per questi due sistemi il Trust Score non è calcolabile.
 
 ## 8. Regole di validazione e pubblicazione simulate
 
@@ -144,6 +167,9 @@ Tutto in `synthetic_data.py`, scritto a mano e deterministico (nessuna generazio
   timeline editoriale, controlli redazionali e identificativo dell'utilizzatore sintetico sono esclusi.
 - La pubblicazione non dipende dal giudizio espresso; i conflitti di interesse dichiarati sono pubblicati con
   l'esperienza (`logic.REVIEW_VERIFICATION_POLICY`, mostrata nel catalogo).
+- **Inserimento simulato**: `build_submission` crea sempre un record «Inviata» con criteri «NV» (l'esito dei
+  criteri spetta alla redazione), dopo i controlli di `validate_submission`. Il record vive solo in
+  `st.session_state` e non entra mai nel catalogo pubblico.
 - **Trust Score (bozza)**: `compute_trust_score` riceve solo prove sperimentali di un sistema, mai recensioni.
   Usa le prove «Conclusa»; per dimensione calcola la quota di verifiche superate con intervallo di Wilson al
   95%; combina accuratezza (60%) e robustezza (40%); non è calcolato sotto 20 verifiche per dimensione;
@@ -152,9 +178,9 @@ Tutto in `synthetic_data.py`, scritto a mano e deterministico (nessuna generazio
 
 ## 9. Funzionalità volutamente escluse
 
-Registrazione e autenticazione, inserimento di recensioni, form operativi, caricamento di documenti,
-modifica/approvazione reale, database, backend, API esterne, connessioni a sistemi IA o LLM, invio di email,
-persistenza, raccomandazioni automatiche, classifiche o confronti tra sistemi, esecuzione reale di
+Registrazione e autenticazione, inserimento **reale** di recensioni (il modulo è solo simulato), caricamento
+di documenti, modifica/approvazione reale, database, backend, API esterne, connessioni a sistemi IA o LLM,
+invio di email, persistenza, raccomandazioni automatiche, classifiche o confronti tra sistemi, esecuzione reale di
 benchmark o red teaming, deployment automatico.
 
 ## 10. Modificare i dati e aggiungere viste
@@ -169,8 +195,9 @@ benchmark o red teaming, deployment automatico.
 
 ## 11. Limiti tecnici e metodologici
 
-- Dodici casi sintetici scritti a mano: nessuna conclusione statistica è generalizzabile.
-- Un solo caso d'uso e un solo dossier; due esperienze pubblicate per sistema.
+- 48 casi sintetici: nessuna conclusione statistica è generalizzabile.
+- Un solo caso d'uso e un solo dossier; cinque esperienze pubblicate per sistema.
+- Le recensioni inserite con il modulo si perdono alla chiusura della scheda del browser.
 - Le viste per ruolo non sono un controllo di sicurezza.
 - Il Trust Score è una bozza metodologica su dati sintetici: pesi, soglia minima e dimensioni vanno validati
   con partner scientifici. L'intervallo combinato è indicativo e sottostima l'incertezza (le verifiche di una
@@ -178,8 +205,8 @@ benchmark o red teaming, deployment automatico.
 - Il quadro normativo riprende la nota progettuale ENIA: è un quadro di indirizzo, non un parere legale.
 - Interfaccia ottimizzata per schermo desktop; nessuna verifica formale di accessibilità (gli stati sono
   comunque accompagnati da etichette testuali e simboli, non solo dal colore).
-- Il diagramma del processo usa `st.graphviz_chart`, renderizzato dal frontend di Streamlit senza dipendenze
-  aggiuntive.
+- Il diagramma del processo usa `st.graphviz_chart`; i grafici usano Altair, già incluso tra le dipendenze di
+  Streamlit.
 
 ## 12. Possibili evoluzioni (da discutere)
 

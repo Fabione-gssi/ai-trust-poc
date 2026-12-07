@@ -6,19 +6,26 @@ import copy
 import json
 import unittest
 from collections import Counter
+from datetime import date
 
 import logic
 import synthetic_data as sd
 
 
+def core_systems() -> list:
+    return [s for s in sd.load_systems() if s["system_id"] in sd.CORE_SYSTEM_IDS]
+
+
 class DatasetTests(unittest.TestCase):
+    """Nucleo di riferimento R01–R12: valori della matrice del brief."""
+
     def setUp(self) -> None:
         self.systems = sd.load_systems()
-        self.reviews = sd.load_reviews()
+        self.reviews = sd.load_reviews(core_only=True)
         self.use_case = sd.load_use_case()
 
     def test_dataset_is_valid(self) -> None:
-        self.assertEqual(logic.validate_dataset(self.systems, self.reviews, [self.use_case],
+        self.assertEqual(logic.validate_dataset(self.systems, sd.load_reviews(), [self.use_case],
                                                 sd.load_protocols(), sd.load_experiments()), [])
 
     def test_conflicts_of_interest(self) -> None:
@@ -43,8 +50,9 @@ class DatasetTests(unittest.TestCase):
             self.assertIn("Bugiardino", s["bugiardino_status"])
 
     def test_counts(self) -> None:
-        self.assertEqual(len(self.systems), 3)
+        self.assertEqual(len(core_systems()), 3)
         self.assertEqual(len(self.reviews), 12)
+        self.assertEqual(list(sd.CORE_REVIEW_IDS), [f"R{i:02d}" for i in range(1, 13)])
 
     def test_unique_identifiers(self) -> None:
         ids = [r["review_id"] for r in self.reviews]
@@ -143,7 +151,7 @@ class DatasetTests(unittest.TestCase):
 
 class FilterTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.reviews = sd.load_reviews()
+        self.reviews = sd.load_reviews(core_only=True)
         self.systems = sd.load_systems()
 
     def test_no_filters_returns_all(self) -> None:
@@ -171,19 +179,20 @@ class FilterTests(unittest.TestCase):
 
     def test_filter_systems(self) -> None:
         self.assertEqual([s["name"] for s in logic.filter_systems(self.systems)],
-                         ["BandoAssist Demo", "DocuMind Demo", "LexiAI Demo"])
+                         ["BandoAssist Demo", "DocuMind Demo", "FondiFacile Demo", "LexiAI Demo",
+                          "ScriviPA Demo", "TabulaAI Demo"])
         self.assertEqual([s["system_id"] for s in logic.filter_systems(self.systems, query="docu")], ["SYS-03"])
         self.assertEqual(
             [s["system_id"] for s in logic.filter_systems(self.systems, functionalities=["Verifica dei requisiti"])],
-            ["SYS-02"],
+            ["SYS-02", "SYS-05"],
         )
         self.assertEqual(logic.filter_systems(self.systems, query="inesistente"), [])
 
 
 class IndicatorTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.reviews = sd.load_reviews()
-        self.systems = sd.load_systems()
+        self.reviews = sd.load_reviews(core_only=True)
+        self.systems = core_systems()
 
     def test_reference_kpis(self) -> None:
         kpis = logic.calculate_kpis(self.systems, self.reviews)
@@ -250,7 +259,7 @@ class IndicatorTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.reviews = {r["review_id"]: r for r in sd.load_reviews()}
+        self.reviews = {r["review_id"]: r for r in sd.load_reviews(core_only=True)}
 
     def _states(self, review_id: str) -> dict[str, str]:
         return {s["step"]: s["state"] for s in logic.workflow_stage_states(self.reviews[review_id])}
@@ -281,8 +290,8 @@ class WorkflowTests(unittest.TestCase):
 
 class PublicSummaryTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.reviews = sd.load_reviews()
-        self.systems = {s["system_id"]: s for s in sd.load_systems()}
+        self.reviews = sd.load_reviews(core_only=True)
+        self.systems = {s["system_id"]: s for s in core_systems()}
         self.use_case = sd.load_use_case()
 
     def _summary(self, system_id: str, reviews=None):
@@ -426,6 +435,131 @@ class ExperimentTests(unittest.TestCase):
 
     def test_weights_sum_to_one(self) -> None:
         self.assertAlmostEqual(sum(logic.TRUST_SCORE_WEIGHTS.values()), 1.0)
+
+
+class ExtendedDatasetTests(unittest.TestCase):
+    """Dataset completo v1.3: 6 sistemi e 48 recensioni."""
+
+    def setUp(self) -> None:
+        self.systems = sd.load_systems()
+        self.reviews = sd.load_reviews()
+
+    def test_totals(self) -> None:
+        self.assertEqual(len(self.systems), 6)
+        self.assertEqual(len(self.reviews), 48)
+        self.assertEqual(Counter(r["system_id"] for r in self.reviews), {f"SYS-0{i}": 8 for i in range(1, 7)})
+
+    def test_reference_kpis(self) -> None:
+        kpis = logic.calculate_kpis(self.systems, self.reviews)
+        self.assertEqual((kpis["approved"], kpis["published"], kpis["published_with_verified_criterion"]), (35, 30, 22))
+        self.assertEqual(kpis["median_time_minutes"], 22)
+        self.assertEqual(kpis["time_available"], 45)
+
+    def test_status_distribution(self) -> None:
+        self.assertEqual(Counter(r["workflow_status"] for r in self.reviews),
+                         {"Pubblicata": 30, "Inviata": 6, "Approvata": 5, "In revisione": 4,
+                          "Integrazione richiesta": 3})
+
+    def test_every_system_has_five_published(self) -> None:
+        published = logic.get_published_reviews(self.reviews)
+        self.assertEqual(Counter(r["system_id"] for r in published), {f"SYS-0{i}": 5 for i in range(1, 7)})
+
+    def test_verification_counts_on_published(self) -> None:
+        result = logic.summarize_verification_results(logic.get_published_reviews(self.reviews))
+        self.assertEqual((result["checks"], result["satisfied"], result["errors"]), (60, 41, 19))
+
+    def test_core_reviews_unchanged(self) -> None:
+        self.assertEqual(self.reviews[:12], sd.load_reviews(core_only=True))
+
+    def test_extended_reviews_follow_rules(self) -> None:
+        for r in self.reviews[12:]:
+            if r["evidence_type"] == "Dichiarata":
+                self.assertFalse(logic.has_verified_criterion(r), r["review_id"])
+            self.assertEqual(len(r["corrections_required"]), logic.count_errors(r), r["review_id"])
+
+    def test_perception_gaps(self) -> None:
+        gaps = [r["review_id"] for r in logic.find_perception_gaps(self.reviews)]
+        self.assertEqual(gaps, ["R01", "R06", "R09", "R13", "R17", "R21", "R25", "R26", "R33", "R36"])
+
+    def test_trust_scores(self) -> None:
+        protocols, experiments = sd.load_protocols(), sd.load_experiments()
+        results = {s["system_id"]: logic.compute_trust_score(logic.get_concluded_experiments(experiments, s["system_id"]),
+                                                             protocols) for s in self.systems}
+        self.assertEqual((results["SYS-04"]["value"], results["SYS-04"]["low"], results["SYS-04"]["high"]), (74, 55, 87))
+        self.assertEqual(results["SYS-05"]["value"], 70)
+        self.assertEqual(results["SYS-06"]["status"], "Non calcolabile")
+
+    def test_perception_evidence_points(self) -> None:
+        points = logic.perception_evidence_points(self.reviews)
+        self.assertEqual(sum(p["n"] for p in points), 31)
+        surprise = {rid for p in points if p["surprise"] for rid in p["review_ids"].split(", ")}
+        self.assertTrue({"R01", "R09", "R25", "R33"} <= surprise)
+        self.assertTrue(all(p["perceived_reliability"] >= 4 and p["errors"] > 0 for p in points if p["surprise"]))
+
+    def test_reviews_per_month(self) -> None:
+        rows = logic.reviews_per_month(self.reviews)
+        self.assertEqual(sum(r["n"] for r in rows), 48)
+        self.assertEqual({r["month"] for r in rows}, {"2026-09", "2026-10", "2026-11"})
+
+
+class SubmissionTests(unittest.TestCase):
+    TODAY = date(2026, 12, 7)
+
+    def setUp(self) -> None:
+        self.system = sd.load_systems()[0]
+        self.values = {
+            "system_id": "SYS-01", "observation_date": date(2026, 12, 1), "sector": "Impresa",
+            "ai_familiarity": "Media", "domain_expertise": "Alta", "frequency_of_use": "Occasionale",
+            "access_mode": "Interfaccia web", "conflict_of_interest": logic.NO_CONFLICT, "conflict_notes": "",
+            "perceived_reliability": 4, "perceived_completeness": None, "clarity": 5, "perceived_usefulness": 4,
+            "evidence_type": "Dichiarata", "observed_issues": "Scadenza sbagliata\n- Partner corretti",
+            "corrections_required": "", "time_spent_minutes": 20, "strengths": "Veloce", "weaknesses": "",
+            "improvement_suggestions": "", "final_judgment": "Positivo con riserve", "user_warnings": "",
+            "checks_performed": ["Confronto della scadenza con la rettifica"], "no_personal_data": True,
+        }
+
+    def _build(self, **changes):
+        values = {**self.values, **changes}
+        return logic.build_submission(values, self.system, "U-01", self.TODAY, sd.EDITORIAL_CHECK_NAMES)
+
+    def test_valid_submission_passes_dataset_rules(self) -> None:
+        record = self._build()
+        self.assertEqual(record["workflow_status"], "Inviata")
+        self.assertEqual(record["observed_issues"], ["Scadenza sbagliata", "Partner corretti"])
+        self.assertEqual(logic.validate_dataset(self.systems_list(), [record]), [])
+
+    def systems_list(self) -> list:
+        return sd.load_systems()
+
+    def test_criteria_always_left_to_reviewers(self) -> None:
+        record = self._build(evidence_type="Documentata")
+        self.assertTrue(all(record[c] == "NV" for c in logic.CRITERIA))
+        with self.assertRaises(ValueError):
+            logic.build_public_review_view(record)
+
+    def test_required_fields(self) -> None:
+        errors = logic.validate_submission({**self.values, "final_judgment": None, "perceived_reliability": None,
+                                            "clarity": None, "perceived_usefulness": None,
+                                            "no_personal_data": False}, self.TODAY)
+        self.assertEqual(len(errors), 3)
+        with self.assertRaises(ValueError):
+            self._build(final_judgment=None)
+
+    def test_future_date_rejected(self) -> None:
+        errors = logic.validate_submission({**self.values, "observation_date": date(2027, 1, 1)}, self.TODAY)
+        self.assertTrue(any("futuro" in e for e in errors))
+
+    def test_conflict_requires_description(self) -> None:
+        errors = logic.validate_submission({**self.values, "conflict_of_interest": "Incentivo per la recensione"},
+                                           self.TODAY)
+        self.assertTrue(any("rapporto" in e for e in errors))
+
+    def test_personal_data_detected(self) -> None:
+        self.assertTrue(logic.contains_personal_data("scrivimi a mario.rossi@example.com"))
+        self.assertTrue(logic.contains_personal_data("chiama il 333 123 4567"))
+        self.assertFalse(logic.contains_personal_data("scadenza del 15 luglio 2030"))
+        errors = logic.validate_submission({**self.values, "strengths": "contatto: a@b.it"}, self.TODAY)
+        self.assertTrue(any("dati personali" in e for e in errors))
 
 
 if __name__ == "__main__":

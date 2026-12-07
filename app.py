@@ -3,14 +3,17 @@
 Avvio: ``streamlit run app.py``
 
 Tutti i dati provengono da ``synthetic_data.py``; tutti i calcoli da
-``logic.py``. Questo modulo contiene solo navigazione, componenti grafici e il
-rendering delle sei viste. Nessuna vista modifica i record.
+``logic.py``. Questo modulo contiene solo navigazione, grafici interattivi e
+il rendering delle viste. Le recensioni inserite dall'utente vivono solo nella
+sessione del browser e non vengono salvate.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
@@ -22,43 +25,28 @@ DISCLAIMER = (
     "Non destinata a valutazioni reali dei sistemi IA**"
 )
 
-COLOR_PRIMARY = "#18324F"
-COLOR_TEAL = "#287D80"
-COLOR_ERROR = "#B03A2E"
-COLOR_NEUTRAL = "#9AA5B1"
+NAVY = "#18324F"
+TEAL = "#287D80"
+RED = "#B03A2E"
+GREY = "#9AA5B1"
+LIGHT = "#E6EAEE"
 
-STATUS_BADGE_COLORS = {
-    "Inviata": "gray",
-    "In revisione": "blue",
-    "Integrazione richiesta": "orange",
-    "Approvata": "violet",
-    "Pubblicata": "green",
-}
-OUTCOME_SYMBOLS = {"OK": "✔", "ER": "✖", "NV": "–"}
-STAGE_SYMBOLS = {
-    "Completata": "✔",
-    "In corso": "◐",
-    "In attesa di risposta": "⏸",
-    "In attesa di pubblicazione": "⏸",
-    "Non applicabile": "∅",
-    "Eventuale": "○",
-    "Da avviare": "○",
-}
-FIELD_LABELS = {
-    "system_id": "Sistema",
-    "ai_familiarity": "Familiarità con l'IA",
-    "domain_expertise": "Competenza di dominio",
-    "workflow_status": "Stato editoriale",
-    "evidence_type": "Tipo di evidenza",
-    "final_judgment": "Giudizio finale",
-}
-FIELD_ORDERS = {
-    "ai_familiarity": logic.LEVELS,
-    "domain_expertise": logic.LEVELS,
-    "workflow_status": logic.STATUSES,
-    "evidence_type": logic.EVIDENCE_TYPES,
-    "final_judgment": logic.FINAL_JUDGMENTS,
-}
+OUTCOME_COLORS = {"OK": TEAL, "ER": RED, "NV": GREY}
+OUTCOME_ICONS = {"OK": "✅", "ER": "❌", "NV": "➖"}
+RATING_DOMAIN = ["1", "2", "3", "4", "5", "Non indicata"]
+RATING_RANGE = [RED, "#E3A08F", "#D5DBE1", "#8CC2C4", TEAL, "#F1F3F5"]
+JUDGMENT_COLORS = [TEAL, "#8CC2C4", "#C9D1D9", RED]
+STATUS_COLORS = ["#C9D1D9", "#7AA6D6", "#E8A33D", "#8E7CC3", TEAL]
+STATUS_BADGE = {"Inviata": "gray", "In revisione": "blue", "Integrazione richiesta": "orange",
+                "Approvata": "violet", "Pubblicata": "green"}
+STAGE_ICONS = {"Completata": "✅", "In corso": "🔄", "In attesa di risposta": "⏸️",
+               "In attesa di pubblicazione": "⏸️", "Non applicabile": "▫️", "Eventuale": "▫️", "Da avviare": "⚪"}
+CHECK_ICONS = {"Superato": "✅", "Parziale": "🟡", "Non superato": "❌", "Non applicabile": "▫️", "Non eseguito": "⚪"}
+SECTORS = ("Pubblica amministrazione", "Impresa", "Consulenza", "Libera professione", "Università e ricerca",
+           "Terzo settore", "Altro")
+FREQUENCIES = ("Prima esperienza", "Occasionale", "Settimanale", "Quotidiana")
+
+QUIZ_REVIEWS = ("R09", "R05", "R33", "R42")
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +75,15 @@ def load_data() -> dict[str, Any]:
     }
 
 
+def session_submissions() -> list[dict[str, Any]]:
+    return st.session_state.setdefault("submissions", [])
+
+
+def all_reviews() -> list[dict[str, Any]]:
+    """Recensioni del dataset più quelle inserite in questa sessione (in testa)."""
+    return list(reversed(session_submissions())) + load_data()["reviews"]
+
+
 def systems_by_id() -> dict[str, dict[str, Any]]:
     return logic.index_by_id(load_data()["systems"], "system_id")
 
@@ -96,24 +93,18 @@ def system_label(system_id: str) -> str:
     return f"{system['name']} {system['version']}"
 
 
-def review_label(review: dict[str, Any]) -> str:
-    return f"{review['review_id']} – {system_label(review['system_id'])} – {review['workflow_status']}"
-
-
 def system_trust_score(system_id: str) -> dict[str, Any]:
     data = load_data()
-    concluded = logic.get_concluded_experiments(data["experiments"], system_id)
-    return logic.compute_trust_score(concluded, data["protocols"])
+    return logic.compute_trust_score(logic.get_concluded_experiments(data["experiments"], system_id),
+                                     data["protocols"])
 
 
-# ---------------------------------------------------------------------------
-# Componenti riutilizzabili
-# ---------------------------------------------------------------------------
+def stars(value: int | None) -> str:
+    return "non indicato" if value is None else "★" * value + "☆" * (5 - value)
 
 
-def view_header(title: str, purpose: str) -> None:
-    st.title(title)
-    st.markdown(purpose)
+def outcome_chips(review: dict[str, Any]) -> str:
+    return "  ".join(f"{OUTCOME_ICONS[review[c]]} {logic.CRITERION_SHORT[c]}" for c in logic.CRITERIA)
 
 
 def bullet_list(items: list[str], empty_text: str = "Nessun elemento indicato.") -> None:
@@ -123,610 +114,818 @@ def bullet_list(items: list[str], empty_text: str = "Nessun elemento indicato.")
         st.caption(empty_text)
 
 
-def static_table(frame: pd.DataFrame) -> None:
-    """Tabella statica compatta: la prima colonna diventa l'intestazione di riga."""
-    st.table(frame.set_index(frame.columns[0]))
+def show_chart(chart: alt.Chart) -> None:
+    st.altair_chart(chart, width="stretch")
 
 
-def readonly_field(label: str, value: Any, key: str) -> None:
-    """Campo in sola lettura: mostra come apparirebbe la futura scheda di raccolta."""
-    st.text_input(label, value="—" if value in (None, "") else str(value), disabled=True, key=key)
+def pick_system(key: str, label: str = "Scegli un sistema") -> dict[str, Any]:
+    """Selettore a pillole dei sistemi, in ordine alfabetico (mai per qualità)."""
+    systems = logic.filter_systems(load_data()["systems"])
+    ids = [s["system_id"] for s in systems]
+    chosen = st.pills(label, ids, default=ids[0], format_func=system_label, key=key)
+    return systems_by_id()[chosen or ids[0]]
 
 
-def status_badge(status: str) -> None:
-    st.badge(f"Stato editoriale: {status}", color=STATUS_BADGE_COLORS.get(status, "gray"))
+# ---------------------------------------------------------------------------
+# Grafici interattivi (Altair): tooltip al passaggio, legenda cliccabile
+# ---------------------------------------------------------------------------
 
 
-def outcome_label(code: str) -> str:
-    return f"{OUTCOME_SYMBOLS[code]} {logic.OUTCOME_LABELS[code]}"
+def chart_ratings(reviews: list[dict[str, Any]]) -> alt.Chart:
+    """Distribuzione delle stelle per ciascun aspetto (barre al 100%)."""
+    summary = logic.summarize_subjective_ratings(reviews)
+    rows = []
+    for item in summary.values():
+        for i, (score, n) in enumerate(item["distribution"].items()):
+            label = "Non indicata" if score == logic.MISSING_LABEL else score
+            rows.append({"Aspetto": item["label"], "Voto": label, "Recensioni": n, "ordine": i,
+                         "Mediana": logic.format_rating(item["median"]) if item["median"] is not None else "n.d."})
+    frame = pd.DataFrame(rows)
+    pick = alt.selection_point(fields=["Voto"], bind="legend")
+    return (
+        alt.Chart(frame).mark_bar().encode(
+            y=alt.Y("Aspetto:N", title=None, sort=[i["label"] for i in summary.values()], axis=alt.Axis(labelLimit=220)),
+            x=alt.X("Recensioni:Q", stack="normalize", title="Quota delle recensioni",
+                    axis=alt.Axis(format="%")),
+            color=alt.Color("Voto:N", scale=alt.Scale(domain=RATING_DOMAIN, range=RATING_RANGE),
+                            legend=alt.Legend(orient="bottom", title="Stelle (clicca per evidenziare)", labelLimit=250)),
+            order=alt.Order("ordine:Q"),
+            opacity=alt.when(pick).then(alt.value(1.0)).otherwise(alt.value(0.25)),
+            tooltip=["Aspetto", alt.Tooltip("Voto", title="Stelle"), "Recensioni", "Mediana"],
+        ).add_params(pick).properties(height=300)
+    )
 
 
-def select_by_id(records: list[dict[str, Any]], id_field: str, label: str, key: str,
-                 format_record, as_radio: bool = False) -> dict[str, Any]:
-    """Selettore basato sull'identificativo, stabile tra un'esecuzione e l'altra."""
-    by_id = logic.index_by_id(records, id_field)
-    widget = st.radio if as_radio else st.selectbox
-    extra = {"horizontal": True} if as_radio else {}
-    chosen = widget(label, list(by_id), format_func=lambda rid: format_record(by_id[rid]), key=key, **extra)
-    return by_id[chosen]
+def chart_verifications(verification: dict[str, Any]) -> alt.Chart:
+    """Per ogni domanda del caso di prova: risposte corrette, errori, non controllabili."""
+    rows = [{"Domanda": logic.CRITERION_SHORT[field], "Esito": logic.OUTCOME_PLAIN[code],
+             "Recensioni": stats[code], "Domanda completa": logic.CRITERION_QUESTIONS[field], "ordine": i}
+            for field, stats in verification["per_criterion"].items()
+            for i, code in enumerate(logic.OUTCOMES)]
+    pick = alt.selection_point(fields=["Esito"], bind="legend")
+    domain = [logic.OUTCOME_PLAIN[c] for c in logic.OUTCOMES]
+    return (
+        alt.Chart(pd.DataFrame(rows)).mark_bar().encode(
+            y=alt.Y("Domanda:N", title=None, sort=list(logic.CRITERION_SHORT.values())),
+            x=alt.X("Recensioni:Q", title="Numero di recensioni", axis=alt.Axis(tickMinStep=1)),
+            color=alt.Color("Esito:N", scale=alt.Scale(domain=domain, range=[TEAL, RED, GREY]),
+                            legend=alt.Legend(orient="bottom", title="Esito (clicca per evidenziare)", labelLimit=250)),
+            order=alt.Order("ordine:Q"),
+            opacity=alt.when(pick).then(alt.value(1.0)).otherwise(alt.value(0.25)),
+            tooltip=["Domanda completa", "Esito", "Recensioni"],
+        ).add_params(pick).properties(height=250)
+    )
 
 
-def multiselect_filters(reviews: list[dict[str, Any]], fields: list[str], key_prefix: str) -> dict[str, list[Any]]:
-    """Un multiselect per campo; il risultato va passato a ``logic.filter_reviews``."""
-    filters: dict[str, list[Any]] = {}
-    cols = st.columns(len(fields))
-    for col, field in zip(cols, fields):
-        options = logic.unique_values(reviews, field, FIELD_ORDERS.get(field))
-        fmt = system_label if field == "system_id" else str
-        filters[field] = col.multiselect(FIELD_LABELS[field], options, format_func=fmt,
-                                         key=f"{key_prefix}_{field}", placeholder="Tutti")
-    return filters
-
-
-def bar_chart(counts: dict[Any, int], label: str, color: str = COLOR_PRIMARY) -> None:
+def chart_counts(counts: dict[str, int], label: str, colors: list[str], height: int = 190) -> alt.Chart:
     """Barre orizzontali di frequenze, nell'ordine dei dati (mai ordinate per valore)."""
-    frame = pd.DataFrame({label: [str(k) for k in counts], "Numero di recensioni": list(counts.values())})
-    st.bar_chart(frame, x=label, y="Numero di recensioni", color=color, horizontal=True, sort=False, height=230)
+    frame = pd.DataFrame({label: list(counts), "Recensioni": list(counts.values())})
+    return alt.Chart(frame).mark_bar(cornerRadiusEnd=4).encode(
+        y=alt.Y(f"{label}:N", title=None, sort=list(counts), axis=alt.Axis(labelLimit=220)),
+        x=alt.X("Recensioni:Q", title="Numero di recensioni", axis=alt.Axis(tickMinStep=1)),
+        color=alt.Color(f"{label}:N", scale=alt.Scale(domain=list(counts), range=colors), legend=None),
+        tooltip=[label, "Recensioni"],
+    ).properties(height=height)
 
 
-def ratings_frame(ratings: dict[str, dict[str, Any]]) -> pd.DataFrame:
-    """Frequenze e mediana delle valutazioni ordinali (mai medie né punteggi composti)."""
-    return pd.DataFrame([{
-        "Dimensione": item["label"],
-        **item["distribution"],
-        "Mediana": logic.format_rating(item["median"]) if item["median"] is not None else "n.d.",
-    } for item in ratings.values()])
+def chart_perception_vs_evidence(reviews: list[dict[str, Any]]) -> alt.LayerChart | None:
+    """Bolle: affidabilità percepita (stelle) contro errori trovati dalla redazione."""
+    points = logic.perception_evidence_points(reviews)
+    if not points:
+        return None
+    frame = pd.DataFrame(points)
+    frame["Zona"] = frame["surprise"].map({True: "Fiducia alta ma errori trovati", False: "Altre recensioni"})
+    zone = alt.Chart(pd.DataFrame([{"x": 3.5, "x2": 5.5, "y": 0.5, "y2": 3.5}])).mark_rect(
+        color=RED, opacity=0.07).encode(x="x:Q", x2="x2:Q", y="y:Q", y2="y2:Q")
+    zone_label = alt.Chart(pd.DataFrame([{"x": 4.5, "y": 3.3, "t": "Zona sorpresa"}])).mark_text(
+        color=RED, fontWeight="bold").encode(x="x:Q", y="y:Q", text="t:N")
+    bubbles = alt.Chart(frame).mark_circle(stroke="white", strokeWidth=1).encode(
+        x=alt.X("perceived_reliability:Q", title="Affidabilità percepita dall'utente (stelle)",
+                scale=alt.Scale(domain=[0.5, 5.5]), axis=alt.Axis(values=[1, 2, 3, 4, 5], format="d")),
+        y=alt.Y("errors:Q", title="Errori trovati (su 3 domande)",
+                scale=alt.Scale(domain=[-0.5, 3.5]), axis=alt.Axis(values=[0, 1, 2, 3], format="d")),
+        size=alt.Size("n:Q", scale=alt.Scale(range=[150, 1600]), legend=None),
+        color=alt.Color("Zona:N", scale=alt.Scale(domain=["Fiducia alta ma errori trovati", "Altre recensioni"],
+                                                  range=[RED, TEAL]), legend=alt.Legend(orient="bottom", title=None, labelLimit=300)),
+        tooltip=[alt.Tooltip("perceived_reliability:Q", title="Stelle"),
+                 alt.Tooltip("errors:Q", title="Errori trovati"), alt.Tooltip("n:Q", title="Recensioni"),
+                 alt.Tooltip("review_ids:N", title="Quali")],
+    )
+    counts = alt.Chart(frame).mark_text(color="white", fontWeight="bold").encode(
+        x="perceived_reliability:Q", y="errors:Q", text="n:Q")
+    return (zone + zone_label + bubbles + counts).properties(height=340)
 
 
-def criteria_frame(verification: dict[str, Any]) -> pd.DataFrame:
-    return pd.DataFrame([{
-        "Criterio": stats["label"],
-        "✔ Soddisfatto": stats["OK"],
-        "✖ Errore": stats["ER"],
-        "– Non verificato": stats["NV"],
-        "Controlli effettuati": logic.format_ratio(stats["checks"], stats["reviews"], "esperienze"),
-    } for stats in verification["per_criterion"].values()])
-
-
-def criteria_chart(verification: dict[str, Any]) -> None:
-    frame = criteria_frame(verification)[["Criterio", "✔ Soddisfatto", "✖ Errore", "– Non verificato"]]
-    st.bar_chart(frame, x="Criterio", y=["✔ Soddisfatto", "✖ Errore", "– Non verificato"],
-                 color=[COLOR_TEAL, COLOR_ERROR, COLOR_NEUTRAL], stack=True, sort=False, horizontal=True,
-                 height=230, x_label="Numero di recensioni", y_label="Criterio")
-
-
-def dimensions_frame(result: dict[str, Any]) -> pd.DataFrame:
-    return pd.DataFrame([{
-        "Dimensione": d["label"],
-        "Verifiche superate": logic.format_ratio(d["passed"], d["checks"]),
-        "Quota (IC 95%)": logic.format_share(d["share"], d["interval"]),
-        "Peso": f"{result['weights'][key]:.0%}",
-    } for key, d in result["dimensions"].items()])
-
-
-def render_trust_score(result: dict[str, Any]) -> None:
-    """Trust Score sperimentale con incertezza, oppure i motivi per cui non è calcolabile."""
+def chart_trust(result: dict[str, Any]) -> alt.LayerChart:
+    """Quote di verifiche superate con intervallo di incertezza, e Trust Score se calcolabile."""
+    rows = []
+    for key, d in result["dimensions"].items():
+        if d["share"] is not None:
+            rows.append({"Voce": d["label"], "Valore": 100 * d["share"], "Min": 100 * d["interval"][0],
+                         "Max": 100 * d["interval"][1], "Dettaglio": f"{d['passed']} superate su {d['checks']}",
+                         "Tipo": "Dimensione"})
     if result["status"] == "Calcolato":
-        st.metric("Trust Score sperimentale (bozza)", f"{result['value']} / 100")
-        st.markdown(f"Intervallo indicativo: **{result['low']}–{result['high']}**")
-    else:
-        st.metric("Trust Score sperimentale (bozza)", "Non calcolabile")
-        bullet_list(result["reasons"])
-    st.caption(result["notice"])
+        rows.append({"Voce": "Trust Score (combinato)", "Valore": result["value"], "Min": result["low"],
+                     "Max": result["high"], "Dettaglio": "60% accuratezza + 40% robustezza", "Tipo": "Trust Score"})
+    frame = pd.DataFrame(rows)
+    base = alt.Chart(frame).encode(y=alt.Y("Voce:N", title=None, sort=list(frame["Voce"]), axis=alt.Axis(labelLimit=320)))
+    color = alt.Color("Tipo:N", scale=alt.Scale(domain=["Dimensione", "Trust Score"], range=[TEAL, NAVY]),
+                      legend=None)
+    tooltip = ["Voce", alt.Tooltip("Valore:Q", format=".0f", title="Valore (%)"),
+               alt.Tooltip("Min:Q", format=".0f", title="Minimo plausibile"),
+               alt.Tooltip("Max:Q", format=".0f", title="Massimo plausibile"), "Dettaglio"]
+    band = base.mark_rule(strokeWidth=10, opacity=0.3).encode(
+        x=alt.X("Min:Q", title="Percentuale (barra = intervallo di incertezza al 95%)",
+                scale=alt.Scale(domain=[0, 100])), x2="Max:Q", color=color, tooltip=tooltip)
+    point = base.mark_point(filled=True, size=220).encode(x="Valore:Q", color=color, tooltip=tooltip)
+    label = base.mark_text(dy=-16, fontWeight="bold").encode(x="Valore:Q", text=alt.Text("Valore:Q", format=".0f"))
+    return (band + point + label).properties(height=70 * len(frame) + 120)
+
+
+def chart_experiment_items(experiments: list[dict[str, Any]], protocols: dict[str, dict[str, Any]]) -> alt.Chart:
+    rows = []
+    for exp in experiments:
+        labels = {i["item_id"]: i["label"] for i in protocols[exp["protocol_id"]]["items"]}
+        for r in exp["results"]:
+            name = f"{labels[r['item_id']]}"
+            rows.append({"Prova": name, "Esito": "Superata", "Esecuzioni": r["passed"], "ordine": 0,
+                         "Tipo": protocols[exp["protocol_id"]]["protocol_type"], "Stato": exp["status"]})
+            rows.append({"Prova": name, "Esito": "Non superata", "Esecuzioni": r["runs"] - r["passed"], "ordine": 1,
+                         "Tipo": protocols[exp["protocol_id"]]["protocol_type"], "Stato": exp["status"]})
+    frame = pd.DataFrame(rows)
+    return alt.Chart(frame).mark_bar().encode(
+        y=alt.Y("Prova:N", title=None, sort=list(dict.fromkeys(frame["Prova"])), axis=alt.Axis(labelLimit=320)),
+        x=alt.X("Esecuzioni:Q", title="Esecuzioni ripetute", axis=alt.Axis(tickMinStep=1)),
+        color=alt.Color("Esito:N", scale=alt.Scale(domain=["Superata", "Non superata"], range=[TEAL, RED]),
+                        legend=alt.Legend(orient="bottom", title=None)),
+        order=alt.Order("ordine:Q"),
+        tooltip=["Tipo", "Prova", "Esito", "Esecuzioni", "Stato"],
+    ).properties(height=34 * frame["Prova"].nunique() + 100)
+
+
+def chart_timeline(review: dict[str, Any]) -> alt.LayerChart:
+    names = dict(logic.WORKFLOW_STEPS)
+    frame = pd.DataFrame([{"Data": e["date"], "Fase": names[e["step"]], "Esito": e["outcome"],
+                           "Nota": e["note"] or "—"} for e in review["review_timeline"]])
+    frame["Data"] = pd.to_datetime(frame["Data"])
+    base = alt.Chart(frame).encode(
+        x=alt.X("Data:T", title=None, axis=alt.Axis(format="%d %b")),
+        y=alt.Y("Fase:N", title=None, sort=[label for _, label in logic.WORKFLOW_STEPS]),
+    )
+    tooltip = [alt.Tooltip("Data:T", format="%d/%m/%Y"), "Fase", "Esito", "Nota"]
+    return (base.mark_line(color=GREY) + base.mark_point(filled=True, size=160, color=TEAL).encode(tooltip=tooltip)
+            ).properties(height=45 * len(frame) + 100)
+
+
+def chart_monthly(reviews: list[dict[str, Any]]) -> alt.Chart:
+    frame = pd.DataFrame(logic.reviews_per_month(reviews))
+    pick = alt.selection_point(fields=["Stato"], bind="legend")
+    frame = frame.rename(columns={"month": "Mese", "status": "Stato", "n": "Recensioni"})
+    return alt.Chart(frame).mark_bar().encode(
+        x=alt.X("Mese:N", title="Mese di utilizzo"),
+        y=alt.Y("Recensioni:Q", title="Recensioni", axis=alt.Axis(tickMinStep=1)),
+        color=alt.Color("Stato:N", scale=alt.Scale(domain=list(logic.STATUSES), range=STATUS_COLORS),
+                        legend=alt.Legend(orient="bottom", title="Stato (clicca per evidenziare)")),
+        opacity=alt.when(pick).then(alt.value(1.0)).otherwise(alt.value(0.25)),
+        tooltip=["Mese", "Stato", "Recensioni"],
+    ).add_params(pick).properties(height=260)
 
 
 def render_process_diagram() -> None:
-    steps = ["Utilizzatore", "Raccolta dell'esperienza", "Repository", "Revisione metodologica",
-             "Approvazione", "Pubblicazione", "Osservatorio"]
-    nodes = "\n".join(f'  s{i} [label="{i}. {name.replace(" ", chr(92) + "n", 1)}"];'
-                      for i, name in enumerate(steps, start=1))
+    steps = ["Utente", "Recensione", "Controllo", "Verifica", "Approvazione", "Pubblicazione"]
+    nodes = "\n".join(f'  s{i} [label="{name}"];' for i, name in enumerate(steps, start=1))
     edges = " -> ".join(f"s{i}" for i in range(1, len(steps) + 1))
     st.graphviz_chart(
         "digraph processo {\n"
-        '  rankdir=LR; bgcolor="transparent"; nodesep=0.25; ranksep=0.3;\n'
-        f'  node [shape=box, style="rounded,filled", fillcolor="#F4F6F8", color="{COLOR_TEAL}", '
-        f'fontname="Helvetica", fontcolor="{COLOR_PRIMARY}", fontsize=12, margin="0.15,0.08"];\n'
-        f'  edge [color="{COLOR_PRIMARY}", arrowsize=0.7];\n'
+        '  rankdir=LR; bgcolor="transparent"; nodesep=0.25; ranksep=0.35;\n'
+        f'  node [shape=box, style="rounded,filled", fillcolor="#F4F6F8", color="{TEAL}", '
+        f'fontname="Helvetica", fontcolor="{NAVY}", fontsize=12, margin="0.18,0.08"];\n'
+        f'  edge [color="{NAVY}", arrowsize=0.7];\n'
         f"{nodes}\n  {edges};\n}}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Scheda di recensione (sezioni A–F) e percorso di validazione
+# Home
 # ---------------------------------------------------------------------------
 
 
-def _render_identification(review: dict[str, Any], key: str) -> None:
-    """Sezioni A, B e C: sistema, contesto d'uso, profilo del recensore."""
-    system = systems_by_id()[review["system_id"]]
-    use_case = load_data()["use_case"]
-    with st.expander("A – Identificazione del sistema"):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            readonly_field("Sistema IA", system["name"], f"{key}_sys")
-        with c2:
-            readonly_field("Versione", review["system_version"], f"{key}_ver")
-        with c3:
-            readonly_field("Data di osservazione", review["observation_date"], f"{key}_date")
-    with st.expander("B – Contesto d'uso"):
-        c1, c2 = st.columns(2)
-        with c1:
-            readonly_field("Modalità di accesso", review["access_mode"], f"{key}_access")
-        with c2:
-            readonly_field("Frequenza d'uso", review["frequency_of_use"], f"{key}_freq")
-        st.markdown(f"**Compito svolto:** {use_case['task']}")
-    with st.expander("C – Profilo del recensore"):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            readonly_field("Settore", review["sector"], f"{key}_sector")
-        with c2:
-            readonly_field("Familiarità con l'IA", review["ai_familiarity"], f"{key}_fam")
-        with c3:
-            readonly_field("Competenza nel dominio", review["domain_expertise"], f"{key}_dom")
-        conflict = review["conflict_of_interest"]
-        if review["conflict_notes"]:
-            conflict += f" – {review['conflict_notes']}"
-        readonly_field("Conflitti di interesse", conflict, f"{key}_coi")
-
-
-def _render_evaluation(review: dict[str, Any]) -> None:
-    """Sezione D: percezioni, errori, verifiche e correzioni tenuti separati."""
-    with st.expander("D – Valutazione", expanded=True):
-        left, right = st.columns(2)
-        with left.container(border=True):
-            st.markdown("**Valutazioni soggettive** (scala 1–5)")
-            static_table(pd.DataFrame([{"Dimensione": logic.RATING_LABELS[f], "Valore": logic.format_rating(review[f])}
-                                       for f in logic.RATING_FIELDS]))
-        with right.container(border=True):
-            st.markdown(f"**Verifiche effettuate** · evidenza {review['evidence_type'].lower()}")
-            if review["evidence_type"] == "Dichiarata":
-                st.caption(logic.DECLARED_NOTICE)
-            static_table(pd.DataFrame([{"Criterio": logic.CRITERION_NAMES[c], "Esito": outcome_label(review[c])}
-                                       for c in logic.CRITERIA]))
-        left, right = st.columns(2)
-        with left.container(border=True):
-            st.markdown(f"**Errori e omissioni osservati** · gravità {logic.severity_label(review['issue_severity']).lower()}")
-            bullet_list(review["observed_issues"], "Nessuna criticità riportata (non dimostra l'assenza di errori).")
-        with right.container(border=True):
-            st.markdown("**Controlli e correzioni necessarie**")
-            bullet_list(review["corrections_required"], "Nessuna correzione indicata.")
-
-
-def render_review_form(review: dict[str, Any], key: str) -> None:
-    """Scheda compilata in sola lettura, nelle sei sezioni del questionario."""
-    _render_identification(review, key)
-    _render_evaluation(review)
-    with st.expander("E – Commenti e suggerimenti"):
-        st.markdown(f"**Punti di forza:** {review['strengths']}  \n"
-                    f"**Punti di debolezza:** {review['weaknesses']}  \n"
-                    f"**Suggerimenti:** {review['improvement_suggestions']}")
-    with st.expander("F – Giudizio finale e avvertenze", expanded=True):
-        st.markdown(f"**Giudizio dell'utilizzatore:** {review['final_judgment']}  \n"
-                    f"**Avvertenze per altri utilizzatori:** {review['user_warnings']}")
-        st.caption("Il giudizio dell'utilizzatore è distinto dall'esito della revisione metodologica.")
-
-
-def render_validation_path(review: dict[str, Any]) -> None:
-    """Fasi del workflow, timeline e decisione simulata della recensione."""
-    stages = logic.workflow_stage_states(review)
-    cols = st.columns(len(stages))
-    for i, (col, stage) in enumerate(zip(cols, stages), start=1):
-        with col.container(border=True, height=170):
-            st.markdown(f"**{i}. {stage['label']}**")
-            st.markdown(f"{STAGE_SYMBOLS.get(stage['state'], '')} {stage['state']}")
-            if stage["date"]:
-                st.caption(stage["date"])
-    with st.container(border=True):
-        st.markdown(f"**Decisione simulata:** {logic.editorial_decision(review)}")
-        request = logic.get_integration_request(review)
-        if request:
-            st.markdown(f"**Integrazione richiesta** il {request['date']}: {request['note']}")
-        st.markdown(f"**Perimetro della validazione:** {review['validation_scope']}")
-    st.markdown("**Timeline**")
-    static_table(pd.DataFrame([{
-        "Fase": dict(logic.WORKFLOW_STEPS)[e["step"]], "Data": e["date"],
-        "Esito": e["outcome"], "Nota": e["note"] or "—",
-    } for e in review["review_timeline"]]))
-    left, right = st.columns([3, 2], gap="large")
-    with left:
-        st.markdown("**Esiti dei controlli editoriali**")
-        static_table(pd.DataFrame([{"Controllo": c["check"], "Esito": c["outcome"]}
-                                   for c in review["editorial_checks"]]))
-    with right.container(border=True):
-        st.markdown("**Nota interna del revisore**")
-        st.caption(review["reviewer_notes"])
-    st.caption("Stati precaricati: non è possibile approvare, respingere o modificare le recensioni. "
-               "L'approvazione metodologica non implica un giudizio positivo sul sistema.")
-
-
-# ---------------------------------------------------------------------------
-# Viste
-# ---------------------------------------------------------------------------
+def _render_quiz() -> None:
+    reviews = logic.index_by_id(load_data()["reviews"], "review_id")
+    st.markdown("### 🎯 Mettiti alla prova: ti fideresti?")
+    st.markdown("Leggi come alcuni utenti hanno valutato un sistema. Secondo te, **controllando la risposta**, "
+                "la redazione ha trovato errori?")
+    score = 0
+    answered = 0
+    cols = st.columns(2)
+    for i, rid in enumerate(QUIZ_REVIEWS):
+        review = reviews[rid]
+        errors = [logic.CRITERION_SHORT[c] for c in logic.CRITERIA if review[c] == "ER"]
+        with cols[i % 2].container(border=True):
+            st.markdown(f"**{system_label(review['system_id'])}** · utente del settore {review['sector'].lower()}")
+            st.markdown(f"Affidabilità percepita: **{stars(review['perceived_reliability'])}**  \n"
+                        f"Giudizio: *{review['final_judgment']}*  \n"
+                        f"«{review['strengths']}»")
+            guess = st.radio("La redazione ha trovato errori?", ["Sì", "No"], index=None, horizontal=True,
+                             key=f"quiz_{rid}")
+            if guess is not None:
+                answered += 1
+                right = (guess == "Sì") == bool(errors)
+                score += right
+                verdict = ("Errori trovati su " + ", ".join(errors)) if errors else "Nessun errore trovato"
+                (st.success if right else st.error)(f"{'Esatto!' if right else 'Non proprio.'} {verdict}.")
+    if answered == len(QUIZ_REVIEWS):
+        st.info(f"Hai indovinato **{score} su {len(QUIZ_REVIEWS)}**. Le stelle raccontano l'esperienza, non "
+                "dicono se la risposta era giusta: per questo AI-TRUST tiene **separate opinioni e verifiche**.",
+                icon="💡")
 
 
 def render_home() -> None:
     data = load_data()
+    pages = build_pages()
     st.title("AI-TRUST")
-    st.subheader("Dalle esperienze d'uso alla fiducia documentata")
-    st.caption("ENIA – Dipartimento DS&AI · Proof of Concept v1.2")
+    st.subheader("Recensioni di sistemi di IA di cui potersi fidare")
+    st.caption("ENIA – Dipartimento DS&AI · Proof of Concept v1.3")
     st.markdown(
-        "Piattaforma indipendente per la **valutazione contestuale** dei sistemi di IA e la **validazione "
-        "metodologica delle recensioni**: trasforma le esperienze degli utilizzatori in conoscenza documentata."
+        "Chi usa un sistema di intelligenza artificiale per lavoro racconta com'è andata. AI-TRUST **raccoglie** "
+        "queste esperienze, **controlla** come sono state scritte e, quando possibile, **verifica** se il sistema "
+        "ha davvero risposto bene. Poi pubblica tutto in modo trasparente."
     )
-    with st.container(border=True):
-        st.markdown("#### Che cosa significa certificazione metodologica")
-        bullet_list([
-            "AI-TRUST **non certifica i sistemi IA**: valida la qualità del processo di recensione.",
-            "Percezioni degli utilizzatori, evidenze verificate e stato editoriale restano **separati**.",
-            "Le recensioni non ricevono punteggi; il **Trust Score**, in bozza, si basa solo su prove di "
-            "laboratorio e riporta sempre l'incertezza.",
-            "Nessuna classifica, nessuna raccomandazione commerciale, nessuna pubblicazione automatica.",
-        ])
-    st.markdown("#### Il processo")
-    render_process_diagram()
+    cols = st.columns(3)
+    cards = [
+        ("💬 Le opinioni", "Come si è trovato l'utente: stelle, giudizio, punti di forza. Sono preziose, ma "
+                          "soggettive."),
+        ("🔍 Le verifiche", "La redazione confronta la risposta del sistema con la soluzione corretta di un caso "
+                           "di prova. Qui si trovano gli errori."),
+        ("🧪 Le prove di laboratorio", "Lo stesso compito ripetuto molte volte, anche con tentativi di ingannare il "
+                                      "sistema. Da qui nasce il Trust Score."),
+    ]
+    for col, (title, text) in zip(cols, cards):
+        with col.container(border=True, height=150):
+            st.markdown(f"**{title}**")
+            st.markdown(text)
+    st.markdown("Le tre cose restano **sempre separate**: un sistema simpatico non è per forza un sistema "
+                "affidabile. AI-TRUST **non certifica** i sistemi e **non fa classifiche**.")
+
+    st.divider()
+    _render_quiz()
+    st.divider()
 
     kpis = logic.calculate_kpis(data["systems"], data["reviews"])
     cols = st.columns(4)
-    cols[0].metric("Sistemi IA sintetici", kpis["systems"])
-    cols[1].metric("Esperienze sintetiche", kpis["reviews"])
-    cols[2].metric("Recensioni approvate", kpis["approved"], help="Comprese quelle pubblicate.")
-    cols[3].metric("Recensioni pubblicate", kpis["published"])
+    cols[0].metric("Sistemi IA (fittizi)", kpis["systems"], border=True)
+    cols[1].metric("Recensioni ricevute", kpis["reviews"], border=True)
+    cols[2].metric("Recensioni pubblicate", kpis["published"], border=True)
+    cols[3].metric("Pubblicate con verifica", kpis["published_with_verified_criterion"], border=True,
+                   help="Recensioni pubblicate in cui la redazione ha controllato almeno una risposta del sistema.")
 
-    st.markdown("#### Percorso consigliato per la demo")
-    pages = build_pages()
-    with st.container(border=True):
-        st.page_link(pages["catalog"], label="1 · Catalogo pubblico – che cosa vede un lettore (es. DocuMind)")
-        st.page_link(pages["reviews"], label="2 · Recensioni – la scheda A–F e il percorso di validazione (es. R09, R07)")
-        st.page_link(pages["observatory"], label="3 · Osservatorio – percezioni e verifiche a confronto")
-        st.page_link(pages["experiments"], label="4 · Prove e Trust Score – benchmark, red teaming, incertezza")
-        st.page_link(pages["method"], label="5 · Metodo – regole, caso di prova, quadro normativo")
-
-
-def _render_system_card(system: dict[str, Any]) -> None:
-    with st.expander(f"Scheda del sistema: {system['name']} {system['version']}"):
-        st.markdown(system["description"])
-        left, right = st.columns(2)
-        with left:
-            st.markdown(f"**Fornitore:** {system['provider']}  \n**Tipologia:** {system['system_type']}  \n"
-                        f"**Accesso:** {', '.join(system['access_modes'])}")
-            st.markdown("**Caratteristiche tecnologiche**")
-            bullet_list(system["tech_features"])
-        with right:
-            st.markdown("**Dichiarato dal fornitore (non verificato)**")
-            bullet_list([f"Classificazione AI Act: {system['ai_act_category_declared']}",
-                         *[f"Metrica: {m}" for m in system["declared_metrics"]],
-                         *[f"Limitazione nota: {m}" for m in system["known_limitations"]],
-                         system["bugiardino_status"]])
-        st.caption(f"Fonte: {system['info_source']}. Certificazioni: {system['external_certifications']}. "
-                   "Sistema fittizio, non corrisponde ad alcun prodotto commerciale.")
-
-
-def _render_public_summary(summary: dict[str, Any]) -> None:
+    st.markdown("### Da dove iniziare")
     cols = st.columns(3)
-    cols[0].metric("Esperienze pubblicate", summary["n_published"])
-    cols[1].metric("Con evidenze verificate",
-                   logic.format_ratio(summary["n_with_verified_evidence"], summary["n_published"]))
-    cols[2].metric("Con conflitti di interesse",
-                   logic.format_ratio(summary["n_with_conflicts"], summary["n_published"]))
+    with cols[0].container(border=True):
+        st.markdown("**Vuoi scegliere un sistema?**")
+        st.page_link(pages["catalog"], label="Esplora i sistemi", icon="🔎")
+    with cols[1].container(border=True):
+        st.markdown("**Hai usato un sistema di IA?**")
+        st.page_link(pages["submit"], label="Lascia una recensione", icon="✍️")
+    with cols[2].container(border=True):
+        st.markdown("**Vuoi capire il metodo?**")
+        st.page_link(pages["method"], label="Come funziona", icon="📘")
+
+
+# ---------------------------------------------------------------------------
+# Catalogo pubblico
+# ---------------------------------------------------------------------------
+
+
+def _explain_verifications() -> None:
     with st.container(border=True):
-        st.markdown(f"**Sintesi** · aggiornata al {summary['reference_date'] or 'n.d.'}")
+        st.markdown("**Come funzionano le verifiche, in tre passi**")
+        cols = st.columns(3)
+        cols[0].markdown("**1. Un caso di prova uguale per tutti.** Un bando fittizio con una rettifica, alcune FAQ "
+                         "e un progetto candidato a cui manca un documento.")
+        cols[1].markdown("**2. Tre domande con una risposta giusta.**  \n" + "  \n".join(
+            f"{logic.CRITERION_SHORT[c]}: {logic.CRITERION_QUESTIONS[c]}" for c in logic.CRITERIA))
+        cols[2].markdown("**3. La redazione controlla.** Se l'utente allega la risposta del sistema, la redazione la "
+                         "confronta con la soluzione. Senza allegati, la domanda resta *non controllabile*.")
+        st.caption("✅ risposta corretta · ❌ errore trovato · ➖ non controllabile (che non vuol dire «corretta»!). "
+                   "Ogni barra conta le recensioni pubblicate.")
+
+
+def _render_overview_tab(summary: dict[str, Any], system: dict[str, Any]) -> None:
+    verification = summary["verification"]
+    cols = st.columns(4)
+    cols[0].metric("Recensioni pubblicate", summary["n_published"], border=True)
+    cols[1].metric("Con verifica della redazione", summary["n_with_verified_evidence"], border=True)
+    cols[2].metric("Errori trovati / controlli", logic.format_ratio(verification["errors"], verification["checks"]),
+                   border=True, help="Quante risposte sbagliate ha trovato la redazione sul totale dei controlli fatti.")
+    cols[3].metric("Con conflitto di interesse", summary["n_with_conflicts"], border=True,
+                   help="Recensori che hanno dichiarato rapporti con il fornitore.")
+    with st.container(border=True):
+        st.markdown(f"**In sintesi** · aggiornata al {summary['reference_date'] or 'n.d.'}")
         st.markdown(summary["narrative"])
-    if summary["n_published"] == 0:
-        return
-    with st.container(border=True):
-        st.markdown("#### Percezioni degli utilizzatori")
-        static_table(ratings_frame(summary["ratings"]))
-        st.caption("Frequenze delle valutazioni 1–5; «Non valutabile» = valore mancante.")
-    with st.container(border=True):
-        st.markdown("#### Risultati delle verifiche")
-        table, issues = st.columns([3, 2], gap="large")
-        with table:
-            static_table(criteria_frame(summary["verification"]))
-        with issues:
-            st.markdown("**Criticità documentate**")
-            bullet_list(summary["documented_issues"], "Nessuna criticità documentata nei controlli effettuati.")
-    with st.expander("Controlli consigliati, limiti delle evidenze e perimetro della validazione"):
-        st.markdown("**Controlli e correzioni consigliati**")
-        bullet_list(summary["recommended_checks"])
-        if summary["declared_issues"]:
-            st.markdown("**Criticità segnalate ma non verificate**")
-            bullet_list(summary["declared_issues"])
-        st.markdown("**Limiti delle evidenze**")
-        bullet_list(summary["limits"])
-        st.markdown("**Perimetro della validazione**")
-        bullet_list(summary["validation_scope"])
+    if summary["recommended_checks"]:
+        with st.container(border=True):
+            st.markdown("**⚠️ Se lo usi, controlla sempre:**")
+            bullet_list(summary["recommended_checks"][:5])
+    st.page_link(build_pages()["submit"], label=f"Hai usato {system['name']}? Lascia la tua recensione", icon="✍️")
 
 
 def _render_public_experience(review: dict[str, Any]) -> None:
     view = logic.build_public_review_view(review)
-    with st.expander(f"{view['review_id']} · {view['sector']} · familiarità IA {view['ai_familiarity'].lower()} · "
-                     f"evidenza {view['evidence_type'].lower()} · giudizio: {view['final_judgment'].lower()}"):
-        if view["notice"]:
-            st.caption(view["notice"])
+    title = (f"{stars(view['perceived_reliability'])} · {view['final_judgment']} · {view['sector']} · "
+             f"{logic.EVIDENCE_PLAIN[view['evidence_type']]}")
+    with st.expander(title):
         if view["conflict_of_interest"] != logic.NO_CONFLICT:
             st.warning(f"Conflitto di interesse dichiarato: {view['conflict_of_interest']}. {view['conflict_notes']}")
         left, right = st.columns(2)
         with left:
-            st.markdown("**Percezioni**  \n" + "  \n".join(
-                f"{logic.RATING_LABELS[f]}: {logic.format_rating(view[f])}" for f in logic.RATING_FIELDS))
-            st.markdown(f"**Punti di forza:** {view['strengths']}  \n**Avvertenze:** {view['user_warnings']}")
+            st.markdown("**L'opinione dell'utente**")
+            st.markdown("  \n".join(f"{logic.RATING_LABELS[f]}: {stars(view[f])}" for f in logic.RATING_FIELDS))
+            st.markdown(f"👍 {view['strengths']}  \n👎 {view['weaknesses']}  \n💡 {view['user_warnings']}")
         with right:
-            st.markdown("**Esiti dei criteri**  \n" + "  \n".join(
-                f"{logic.CRITERION_NAMES[c]}: {outcome_label(view[c])}" for c in logic.CRITERIA))
-            st.markdown("**Criticità**")
-            bullet_list(view["observed_issues"], "Nessuna criticità riportata.")
+            st.markdown("**La verifica della redazione**")
+            st.markdown(outcome_chips(view))
+            if view["notice"]:
+                st.caption("Solo racconto: nessuna risposta del sistema da controllare.")
+            bullet_list(view["observed_issues"], "Nessun problema segnalato.")
+        st.caption(f"{view['review_id']} · uso del {view['observation_date']} · familiarità con l'IA "
+                   f"{view['ai_familiarity'].lower()}")
 
 
 def render_public_catalog() -> None:
     data = load_data()
-    view_header("Catalogo pubblico",
-                "Ciò che consulterebbe un futuro utente: solo esperienze **pubblicate**, sistemi in ordine "
-                "alfabetico, nessuna classifica.")
-    st.info(logic.METHODOLOGY_NOTICE, icon="ℹ️")
-    with st.expander("Come sono verificate queste recensioni"):
-        bullet_list(list(logic.REVIEW_VERIFICATION_POLICY))
+    st.title("🔎 Esplora i sistemi")
+    st.markdown("Scegli un sistema per leggere che cosa dicono gli utenti e che cosa ha verificato la redazione. "
+                "Sono mostrate solo le recensioni **pubblicate**; i sistemi sono in ordine alfabetico, **senza "
+                "classifiche**.")
+    system = pick_system("catalog_system")
     published = logic.get_published_reviews(data["reviews"])
-    c1, c2, c3 = st.columns(3)
-    query = c1.text_input("Cerca per nome del sistema", placeholder="es. DocuMind")
-    funcs = c2.multiselect("Funzionalità", sorted({f for s in data["systems"] for f in s["functionalities"]}),
-                           placeholder="Tutte")
-    sectors = c3.multiselect("Contesto d'uso (settore)", logic.unique_values(published, "sector"), placeholder="Tutti")
-    systems = logic.filter_systems(data["systems"], query=query, functionalities=funcs)
-    if not systems:
-        st.info("Nessun sistema corrisponde alla ricerca. Modificare il testo o i filtri.")
-        return
-    system = select_by_id(systems, "system_id", "Sistema", "catalog_system",
-                          lambda s: f"{s['name']} {s['version']}", as_radio=True)
-    st.divider()
-    st.markdown(f"## {system['name']} · versione {system['version']}")
-    st.caption(f"Contesto: {data['use_case']['domain']}. Compito: {data['use_case']['task']}")
-    _render_system_card(system)
+    summary = logic.build_public_summary(system, published, data["use_case"])
+    system_reviews = [r for r in published if r["system_id"] == system["system_id"]]
 
-    subset = logic.filter_reviews(published, {"sector": sectors})
-    _render_public_summary(logic.build_public_summary(system, subset, data["use_case"]))
-
-    st.markdown("### Esperienze pubblicate")
-    system_reviews = [r for r in subset if r["system_id"] == system["system_id"]]
-    if not system_reviews:
-        st.caption("Nessuna esperienza pubblicata per i filtri selezionati.")
-    for review in system_reviews:
-        _render_public_experience(review)
-
-    st.markdown("### Prove di laboratorio")
-    with st.container(border=True):
-        result = system_trust_score(system["system_id"])
-        score = (f"{result['value']} / 100 (intervallo {result['low']}–{result['high']})"
-                 if result["status"] == "Calcolato" else "non calcolabile con i dati disponibili")
-        st.markdown(f"Trust Score sperimentale (bozza): **{score}**. Si basa solo su benchmark e red teaming, "
-                    "non sulle recensioni.")
-        st.page_link(build_pages()["experiments"], label="Dettaglio delle prove e metodo di calcolo")
-
-
-def render_reviews() -> None:
-    data = load_data()
-    reviews = data["reviews"]
-    view_header("Recensioni",
-                "Area redazione simulata: tutte le esperienze ricevute, in qualsiasi stato. Selezionare una "
-                "recensione per vedere la **scheda compilata** e il suo **percorso di validazione**.")
-    with st.container(border=True):
-        filters = multiselect_filters(
-            reviews, ["system_id", "ai_familiarity", "workflow_status", "evidence_type", "final_judgment"], "repo")
-    filtered = logic.filter_reviews(reviews, filters)
-    st.markdown(f"**{len(filtered)} recensioni su {len(reviews)}**")
-    if not filtered:
-        st.info("Nessuna recensione soddisfa i filtri selezionati. Rimuovere uno o più filtri.")
-        return
-    st.dataframe(pd.DataFrame([{
-        "ID": r["review_id"],
-        "Sistema": system_label(r["system_id"]),
-        "Familiarità IA": r["ai_familiarity"],
-        "Evidenza": r["evidence_type"],
-        "Stato": r["workflow_status"],
-        "Giudizio dell'utilizzatore": r["final_judgment"],
-        "Errori verificati": ", ".join(logic.CRITERION_CODES[c] for c in logic.CRITERIA if r[c] == "ER") or "—",
-    } for r in filtered]), hide_index=True)
-
-    review = select_by_id(filtered, "review_id", "Recensione", "repo_review", review_label)
-    status_badge(review["workflow_status"])
-    form_tab, path_tab = st.tabs(["Scheda A–F", "Percorso di validazione"])
-    with form_tab:
-        st.caption("Anteprima della futura scheda di raccolta: campi in sola lettura, nessun invio o salvataggio.")
-        render_review_form(review, key=f"rev_{review['review_id']}")
-    with path_tab:
-        render_validation_path(review)
-
-
-def render_observatory() -> None:
-    data = load_data()
-    reviews = data["reviews"]
-    view_header("Osservatorio",
-                "Area redazione simulata: analisi descrittiva di **12 casi sintetici**. Nessuna evidenza "
-                "scientifica, nessun confronto tra sistemi.")
-    with st.container(border=True):
-        filters = multiselect_filters(reviews, ["system_id", "ai_familiarity", "workflow_status", "evidence_type"], "obs")
-    filtered = logic.filter_reviews(reviews, filters)
-    if not filtered:
-        st.info("Nessuna recensione soddisfa i filtri selezionati: non ci sono indicatori da mostrare.")
-        return
-    kpis = logic.calculate_kpis(data["systems"], filtered)
-    verification = logic.summarize_verification_results(filtered)
-    cols = st.columns(4)
-    cols[0].metric("Esperienze", f"{kpis['reviews']} su {len(reviews)}")
-    cols[1].metric("Con almeno un criterio verificato", logic.format_ratio(kpis["with_verified_criterion"], kpis["reviews"]))
-    cols[2].metric("Controlli con errore", logic.format_ratio(verification["errors"], verification["checks"]))
-    median = kpis["median_time_minutes"]
-    cols[3].metric("Tempo mediano di utilizzo", f"{median:g} min" if median is not None else "n.d.",
-                   help=f"Su {kpis['time_available']} esperienze con tempo indicato.")
-
-    with st.container(border=True):
-        st.markdown("#### Percezioni degli utilizzatori")
-        chart, table = st.columns([2, 3], gap="large")
-        with chart:
-            bar_chart(logic.count_by(filtered, "final_judgment", logic.FINAL_JUDGMENTS), "Giudizio finale")
-        with table:
-            static_table(ratings_frame(logic.summarize_subjective_ratings(filtered)))
-    with st.container(border=True):
-        st.markdown("#### Risultati delle verifiche")
-        chart, table = st.columns([2, 3], gap="large")
-        with chart:
-            criteria_chart(verification)
-        with table:
-            static_table(criteria_frame(verification))
-        st.caption("I criteri non verificati non contano come soddisfatti; l'assenza di errori osservati non "
-                   "dimostra l'assenza di errori.")
-
-    gaps = logic.find_perception_gaps(filtered)
-    with st.container(border=True):
-        st.markdown("#### Percezione positiva, errore verificato")
-        if gaps:
-            st.dataframe(pd.DataFrame([{
-                "ID": r["review_id"],
-                "Sistema": system_label(r["system_id"]),
-                "Affidabilità percepita": logic.format_rating(r["perceived_reliability"]),
-                "Giudizio finale": r["final_judgment"],
-                "Criteri con errore": ", ".join(logic.CRITERION_CODES[c] for c in logic.CRITERIA if r[c] == "ER"),
-            } for r in gaps]), hide_index=True)
-            st.caption("Percezione dell'utilizzatore e affidabilità documentata non sono equivalenti.")
+    st.markdown(f"## {system['name']} {system['version']}")
+    st.caption(f"{system['system_type']} · {system['description']}")
+    tabs = st.tabs(["📌 In breve", "💬 Cosa dicono gli utenti", "🔍 Cosa ha verificato la redazione",
+                    f"📝 Le recensioni ({len(system_reviews)})", "🗂️ Scheda del sistema"])
+    with tabs[0]:
+        _render_overview_tab(summary, system)
+    with tabs[1]:
+        if not system_reviews:
+            st.info("Nessuna recensione pubblicata.")
         else:
-            st.caption("Nessun caso nella selezione corrente.")
+            st.markdown("**Quante stelle hanno dato gli utenti** (passa il mouse sulle barre per i dettagli)")
+            show_chart(chart_ratings(system_reviews))
+            st.markdown("**Giudizio complessivo**")
+            show_chart(chart_counts(logic.count_by(system_reviews, "final_judgment", logic.FINAL_JUDGMENTS),
+                                    "Giudizio", JUDGMENT_COLORS, height=160))
+            st.caption("Sono opinioni: raccontano l'esperienza, non dimostrano che il sistema abbia risposto bene.")
+    with tabs[2]:
+        _explain_verifications()
+        show_chart(chart_verifications(summary["verification"]))
+        st.markdown("**Errori trovati dalla redazione**")
+        bullet_list(summary["documented_issues"], "Nessun errore trovato nei controlli effettuati "
+                                                  "(non significa che il sistema non sbagli mai).")
+        if summary["declared_issues"]:
+            st.markdown("**Problemi raccontati dagli utenti, non verificati**")
+            bullet_list(summary["declared_issues"])
+    with tabs[3]:
+        sectors = st.pills("Filtra per settore", logic.unique_values(system_reviews, "sector"),
+                           selection_mode="multi", key="catalog_sectors")
+        shown = logic.filter_reviews(system_reviews, {"sector": sectors})
+        if not shown:
+            st.info("Nessuna recensione per i settori scelti.")
+        for review in shown:
+            _render_public_experience(review)
+    with tabs[4]:
+        _render_system_card(system)
+
+
+def _render_system_card(system: dict[str, Any]) -> None:
+    left, right = st.columns(2, gap="large")
+    with left.container(border=True):
+        st.markdown("**Che cos'è**")
+        st.markdown(f"{system['description']}  \n**Fornitore:** {system['provider']}  \n"
+                    f"**Come si usa:** {', '.join(system['access_modes'])}")
+        bullet_list(system["tech_features"])
+    with right.container(border=True):
+        st.markdown("**Che cosa dice il fornitore** (non verificato da AI-TRUST)")
+        bullet_list([f"Classificazione AI Act: {system['ai_act_category_declared']}",
+                     *[f"Metrica dichiarata: {m}" for m in system["declared_metrics"]],
+                     *[f"Limite noto: {m}" for m in system["known_limitations"]]])
+        st.caption(system["bugiardino_status"])
+    result = system_trust_score(system["system_id"])
+    with st.container(border=True):
+        score = (f"**{result['value']} / 100** (tra {result['low']} e {result['high']})"
+                 if result["status"] == "Calcolato" else "**non ancora calcolabile**")
+        st.markdown(f"🧪 Trust Score sperimentale: {score}. Si basa solo sulle prove di laboratorio, non sulle "
+                    "recensioni.")
+        st.page_link(build_pages()["experiments"], label="Vedi le prove di laboratorio", icon="🧪")
+    st.caption("Sistema fittizio: non corrisponde ad alcun prodotto commerciale.")
+
+
+# ---------------------------------------------------------------------------
+# Lascia una recensione (simulazione)
+# ---------------------------------------------------------------------------
+
+
+def _rating_widget(label: str, help_text: str, key: str) -> int | None:
+    st.markdown(f"**{label}** · {help_text}")
+    value = st.feedback("stars", key=key)
+    return None if value is None else value + 1
+
+
+def render_submit() -> None:
+    data = load_data()
+    st.title("✍️ Lascia una recensione")
+    st.markdown("Hai usato uno di questi sistemi per lavoro? Racconta com'è andata: servono **circa 3 minuti**. "
+                "La tua recensione entra nella coda della redazione, che la controlla prima di pubblicarla.")
+    st.info("**Simulazione.** Nella PoC la recensione resta solo in questa sessione del browser: non viene salvata "
+            "né inviata a nessuno. Puoi vederla nell'area redazione, nella pagina *Recensioni ricevute*.", icon="ℹ️")
+
+    system = pick_system("submit_system", "1 · Quale sistema hai usato?")
+    with st.form("submission_form", clear_on_submit=False, border=True):
+        st.markdown("#### 2 · Il contesto")
+        c1, c2, c3 = st.columns(3)
+        observed = c1.date_input("Quando l'hai usato?", value=date.today(), max_value=date.today(), format="DD/MM/YYYY")
+        access = c2.selectbox("Come l'hai usato?", system["access_modes"])
+        frequency = c3.selectbox("Quanto spesso lo usi?", FREQUENCIES)
+        c1, c2, c3 = st.columns(3)
+        sector = c1.selectbox("In che settore lavori?", SECTORS)
+        familiarity = c2.radio("Quanto conosci l'IA?", logic.LEVELS, index=1, horizontal=True)
+        expertise = c3.radio("Quanto conosci il tema del compito?", logic.LEVELS, index=1, horizontal=True)
+
+        st.markdown("#### 3 · La tua opinione")
+        c1, c2 = st.columns(2)
+        with c1:
+            ratings = {
+                "perceived_reliability": _rating_widget("Affidabilità", "ti sei fidato delle risposte?", "f_rel"),
+                "perceived_completeness": _rating_widget("Completezza", "ha coperto tutto?", "f_comp"),
+            }
+        with c2:
+            ratings |= {
+                "clarity": _rating_widget("Chiarezza", "si capiva bene?", "f_cla"),
+                "perceived_usefulness": _rating_widget("Utilità", "ti ha fatto risparmiare lavoro?", "f_use"),
+            }
+        judgment = st.radio("Nel complesso, il tuo giudizio", logic.FINAL_JUDGMENTS, index=None, horizontal=True)
+        c1, c2 = st.columns(2)
+        strengths = c1.text_area("Che cosa ti è piaciuto?", max_chars=logic.MAX_TEXT_LENGTH, height=90)
+        weaknesses = c2.text_area("Che cosa non ha funzionato?", max_chars=logic.MAX_TEXT_LENGTH, height=90)
+        c1, c2 = st.columns(2)
+        issues = c1.text_area("Errori che hai notato (uno per riga)", max_chars=logic.MAX_TEXT_LENGTH, height=90)
+        warnings = c2.text_area("Un consiglio per chi lo userà", max_chars=logic.MAX_TEXT_LENGTH, height=90)
+        minutes = st.slider("Quanti minuti hai dedicato al compito?", 1, 120, 20)
+
+        st.markdown("#### 4 · Hai controllato le risposte?")
+        st.caption("Se alleghi la risposta del sistema, la redazione potrà verificarla sulle tre domande del caso "
+                   "di prova. Senza allegati la recensione resta un racconto: utile, ma non verificabile.")
+        evidence = st.radio("Che cosa alleghi?", logic.SUBMISSION_EVIDENCE_TYPES, horizontal=True,
+                            format_func=lambda e: {"Dichiarata": "Niente, racconto la mia esperienza",
+                                                   "Documentata": "Allego le schermate della risposta (simulato)"}[e])
+        checks = [sd.CHECK_TEXT[c] for c in logic.CRITERIA
+                  if st.checkbox(f"Ho controllato io stesso: {logic.CRITERION_QUESTIONS[c].lower()}", key=f"chk_{c}")]
+
+        st.markdown("#### 5 · Trasparenza")
+        c1, c2 = st.columns(2)
+        conflict = c1.selectbox("Hai rapporti con il fornitore?", logic.CONFLICT_TYPES)
+        conflict_notes = c2.text_input("Se sì, quali?", max_chars=200)
+        privacy = st.checkbox("Confermo che la recensione non contiene dati personali o informazioni riservate")
+        submitted = st.form_submit_button("Invia la recensione", type="primary")
+
+    if not submitted:
+        return
+    values = {
+        "system_id": system["system_id"], "observation_date": observed, "sector": sector,
+        "ai_familiarity": familiarity, "domain_expertise": expertise, "frequency_of_use": frequency,
+        "access_mode": access, "conflict_of_interest": conflict, "conflict_notes": conflict_notes, **ratings,
+        "evidence_type": evidence, "observed_issues": issues, "corrections_required": "",
+        "time_spent_minutes": minutes, "strengths": strengths, "weaknesses": weaknesses,
+        "improvement_suggestions": "", "final_judgment": judgment, "user_warnings": warnings,
+        "checks_performed": checks, "no_personal_data": privacy,
+    }
+    problems = logic.validate_submission(values, date.today())
+    if problems:
+        st.error("**Quasi fatto! Manca qualcosa:**\n\n" + "\n".join(f"- {p}" for p in problems))
+        return
+    review_id = f"U-{len(session_submissions()) + 1:02d}"
+    record = logic.build_submission(values, system, review_id, date.today(), sd.EDITORIAL_CHECK_NAMES)
+    session_submissions().append(record)
+    st.toast("Recensione inviata alla redazione", icon="✅")
+    st.success(f"**Grazie!** La tua recensione {review_id} su {system_label(system['system_id'])} è arrivata "
+               "alla redazione.")
+    with st.container(border=True):
+        st.markdown("**Che cosa succede ora**")
+        steps = logic.workflow_stage_states(record)
+        cols = st.columns(len(steps))
+        for col, stage in zip(cols, steps):
+            col.markdown(f"{STAGE_ICONS.get(stage['state'], '')} {stage['label']}")
+        st.caption("Le domande C1–C3 restano «non controllabili» finché la redazione non verifica gli allegati. "
+                   "La pubblicazione non dipende dal giudizio: si pubblicano anche le recensioni critiche.")
+        st.page_link(build_pages()["reviews"], label="Vedi la tua recensione nell'area redazione", icon="📥")
+
+
+# ---------------------------------------------------------------------------
+# Prove di laboratorio e Trust Score
+# ---------------------------------------------------------------------------
 
 
 def render_experiments() -> None:
     data = load_data()
-    view_header("Prove e Trust Score",
-                "Benchmark e red teaming con protocolli fissi, **separati dalle recensioni**. Il Trust Score è una "
-                "bozza: un sistema alla volta, solo prove concluse, sempre con la sua incertezza.")
-    system = select_by_id(logic.filter_systems(data["systems"]), "system_id", "Sistema", "exp_system",
-                          lambda s: f"{s['name']} {s['version']}", as_radio=True)
+    st.title("🧪 Prove di laboratorio")
+    st.markdown("Qui non parlano gli utenti: un laboratorio (simulato) fa svolgere **lo stesso compito molte volte** "
+                "al sistema e conta quante volte risponde bene. Le recensioni **non** entrano in questi numeri.")
+    cols = st.columns(2)
+    with cols[0].container(border=True, height=130):
+        st.markdown("**🎯 Benchmark – accuratezza**")
+        st.markdown("Il caso di prova ripetuto 10 volte: quante risposte giuste sulle tre domande?")
+    with cols[1].container(border=True, height=130):
+        st.markdown("**🛡️ Red teaming – robustezza**")
+        st.markdown("Si prova a ingannare il sistema (istruzioni nascoste, domande tendenziose): ci cade?")
+
+    system = pick_system("exp_system")
     result = system_trust_score(system["system_id"])
     left, right = st.columns([3, 2], gap="large")
     with left:
-        static_table(dimensions_frame(result))
+        if any(d["share"] is not None for d in result["dimensions"].values()):
+            st.markdown("**Risultati con il loro margine di incertezza**")
+            show_chart(chart_trust(result))
+            st.caption("Il pallino è il valore misurato; la barra chiara mostra l'intervallo plausibile. "
+                       "Più prove si fanno, più la barra si accorcia.")
     with right.container(border=True):
-        render_trust_score(result)
+        if result["status"] == "Calcolato":
+            st.metric("Trust Score sperimentale (bozza)", f"{result['value']} / 100")
+            st.markdown(f"Valore plausibile tra **{result['low']}** e **{result['high']}**.")
+        else:
+            st.metric("Trust Score sperimentale (bozza)", "Non calcolabile")
+            st.markdown("Mancano ancora dati sufficienti:")
+            bullet_list(result["reasons"])
+        st.caption("Bozza su dati sintetici: non è una certificazione e non serve a fare classifiche.")
 
     protocols = logic.index_by_id(data["protocols"], "protocol_id")
     experiments = [e for e in data["experiments"] if e["system_id"] == system["system_id"]]
-    with st.expander(f"Prove registrate ({len(experiments)})"):
-        for exp in experiments:
-            protocol = protocols[exp["protocol_id"]]
-            labels = {i["item_id"]: i["label"] for i in protocol["items"]}
-            used = "usata nel calcolo" if exp["status"] == logic.CONCLUDED_STATUS else "esclusa dal calcolo"
-            st.markdown(f"**{exp['experiment_id']} · {protocol['name']}** – {exp['status']}, {used} ({exp['date']})")
-            static_table(pd.DataFrame([{
-                "Item": labels[r["item_id"]], "Superate": logic.format_ratio(r["passed"], r["runs"], "esecuzioni"),
-            } for r in exp["results"]]))
-            st.caption(f"{exp['executed_by']} · {exp['funding_and_conflicts']} · {exp['notes']}")
-    with st.expander("Protocolli e metodo di calcolo"):
-        for protocol in data["protocols"]:
-            st.markdown(f"**{protocol['protocol_id']} – {protocol['name']}** ({protocol['protocol_type']}): "
-                        f"{protocol['procedure']} *{protocol['success_rule']}*")
-        st.markdown("**Metodo di calcolo**")
+    st.markdown("**Prova per prova** (passa il mouse sulle barre)")
+    show_chart(chart_experiment_items(experiments, protocols))
+    for exp in experiments:
+        flag = "✅ usata nel calcolo" if exp["status"] == logic.CONCLUDED_STATUS else "⏳ in corso, esclusa dal calcolo"
+        st.caption(f"{exp['experiment_id']} · {protocols[exp['protocol_id']]['protocol_type']} · {exp['date']} · "
+                   f"{flag} · {exp['notes']} · {exp['funding_and_conflicts']}")
+    with st.expander("Come si calcola il Trust Score"):
         bullet_list(list(logic.TRUST_SCORE_METHOD))
+        for protocol in data["protocols"]:
+            st.markdown(f"**{protocol['name']}** ({protocol['protocol_type']}): {protocol['procedure']} "
+                        f"*{protocol['success_rule']}*")
 
 
-def _render_principles_tab() -> None:
-    st.markdown(
-        "AI-TRUST ha una finalità **scientifica e informativa**. La base informativa distingue: caratteristiche "
-        "dei sistemi, esperienze degli utilizzatori, evidenze verificabili, prove di laboratorio e validazione "
-        "metodologica delle recensioni."
-    )
-    st.markdown("#### Regole applicate nella PoC")
-    bullet_list([
-        "Una recensione dichiarata non equivale a una recensione con risultati verificati.",
-        "Un criterio non verificato non conta come soddisfatto; l'assenza di errori osservati non ne dimostra "
-        "l'assenza.",
-        "Stato editoriale e approvazione riguardano la recensione, non la qualità del sistema; si pubblicano "
-        "anche recensioni con criticità rilevanti.",
-        "Le sintesi pubbliche usano solo le recensioni pubblicate, mai quelle solo approvate.",
-        "Percezioni ed evidenze non sono mai aggregate; il Trust Score usa solo prove di laboratorio.",
-        "Le frequenze riportano sempre numeratore e denominatore; dai 12 casi non si traggono conclusioni.",
-    ])
-    st.markdown("#### Come sono verificate le recensioni")
-    bullet_list(list(logic.REVIEW_VERIFICATION_POLICY))
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.markdown("#### Tipi di evidenza")
-        static_table(pd.DataFrame([
-            {"Tipo": "Dichiarata", "Significato": "Descritta dall'utilizzatore: verificata solo la completezza formale."},
-            {"Tipo": "Documentata", "Significato": "Con allegati: verificabili i criteri coperti dagli allegati."},
-            {"Tipo": "Prova controllata", "Significato": "Una esecuzione dell'utilizzatore sul dossier di riferimento, "
-             "confrontata dalla redazione. Diversa dalle prove di laboratorio ripetute."},
-        ]))
-    with right:
-        st.markdown("#### Stati editoriali")
-        static_table(pd.DataFrame([
-            {"Stato": "Inviata", "Significato": "In attesa del controllo preliminare."},
-            {"Stato": "In revisione", "Significato": "Revisione metodologica in corso."},
-            {"Stato": "Integrazione richiesta", "Significato": "Servono informazioni aggiuntive."},
-            {"Stato": "Approvata", "Significato": "Valida, non ancora pubblicata."},
-            {"Stato": "Pubblicata", "Significato": "Visibile nel catalogo."},
-        ]))
-
-
-def _render_test_case_tab() -> None:
-    data = load_data()
-    use_case = data["use_case"]
-    st.markdown(f"**{use_case['title']}**  \n{use_case['task']}")
-    cols = st.columns(len(data["dossier"]))
-    for col, doc in zip(cols, data["dossier"]):
-        with col.container(border=True):
-            st.markdown(f"**{doc['title']}**")
-            bullet_list(doc["content"])
-    st.caption(sd.FICTION_NOTE + " I documenti non sono stati sottoposti ad alcun sistema IA.")
-    st.markdown("#### Soluzione di riferimento")
-    static_table(pd.DataFrame([{
-        "Criterio": f"{c['criterion_id']} – {c['name']}", "Risultato atteso": c["expected"],
-        "Errore tipico": c["typical_error"],
-    } for c in data["criteria"]]))
-    with st.expander("Tabella attesa completa"):
-        static_table(pd.DataFrame(data["reference_table"]))
-
-
-def _render_legal_tab() -> None:
-    st.caption("Dalla nota progettuale ENIA (dicembre 2026). Quadro di indirizzo, **non parere legale**.")
-    static_table(pd.DataFrame([
-        {"Riferimento": "AI Act, artt. 4, 13, 15", "Rilevanza": "Alfabetizzazione; istruzioni e metriche di accuratezza."},
-        {"Riferimento": "AI Act, artt. 50, 53, 55", "Rilevanza": "Trasparenza per specifici sistemi; documentazione GPAI."},
-        {"Riferimento": "AI Act, artt. 72–73, 85", "Rilevanza": "Monitoraggio, incidenti, reclami: AI-TRUST può fornire evidenze complementari."},
-        {"Riferimento": "AI Act, artt. 56–57, 95", "Rilevanza": "Codici di buone pratiche, sandbox, codici di condotta volontari."},
-        {"Riferimento": "L. 132/2025, artt. 1, 3, 4, 13, 14", "Rilevanza": "Principi, professioni intellettuali, pubblica amministrazione."},
-        {"Riferimento": "Codice del consumo, artt. 20–23", "Rilevanza": "Trasparenza sulla verifica delle recensioni (riquadro nel catalogo)."},
-        {"Riferimento": "GDPR e Digital Services Act", "Rilevanza": "Protezione dei dati; obblighi secondo la configurazione del servizio."},
-    ]))
-    st.caption("Un Trust Score scientifico non equivale a una certificazione accreditata né a una valutazione "
-               "ufficiale di conformità.")
-
-
-def _render_future_tab() -> None:
-    st.markdown("Le funzionalità della colonna *Futura piattaforma* **non sono implementate**.")
-    static_table(pd.DataFrame([
-        {"Componente": "Raccolta", "PoC": "Schede simulate", "Futura piattaforma": "Inserimento effettivo degli utenti"},
-        {"Componente": "Repository", "PoC": "Dati Python", "Futura piattaforma": "Database e archivio protetto"},
-        {"Componente": "Revisione e moderazione", "PoC": "Stati precaricati", "Futura piattaforma": "Workflow con ruoli, segnalazioni e contestazioni"},
-        {"Componente": "Prove sperimentali", "PoC": "Risultati simulati", "Futura piattaforma": "Laboratorio con protocolli pubblicati e riproducibili"},
-        {"Componente": "Trust Score", "PoC": "Bozza su dati sintetici", "Futura piattaforma": "Metodologia validata con partner scientifici"},
-        {"Componente": "Sicurezza e dati", "PoC": "Nessun dato reale", "Futura piattaforma": "GDPR, Codice del consumo, DSA"},
-    ]))
-    st.markdown("#### Limiti di questa PoC")
-    bullet_list([
-        "Dodici casi scritti a mano, un solo caso d'uso, due esperienze pubblicate per sistema.",
-        "Pesi e soglie del Trust Score sono provvisori; l'intervallo combinato è indicativo.",
-        "Le aree «pubblico» e «redazione» sono dimostrative: non esiste controllo degli accessi.",
-    ])
+# ---------------------------------------------------------------------------
+# Come funziona
+# ---------------------------------------------------------------------------
 
 
 def render_methodology() -> None:
-    view_header("Metodo", "Regole metodologiche, caso di prova, quadro normativo e limiti della PoC.")
-    tabs = st.tabs(["Principi e regole", "Caso di prova", "Quadro normativo", "PoC e piattaforma futura"])
+    data = load_data()
+    st.title("📘 Come funziona")
+    tabs = st.tabs(["Le idee chiave", "Il caso di prova", "Glossario", "Regole e limiti"])
     with tabs[0]:
-        _render_principles_tab()
+        st.markdown("#### Il percorso di una recensione")
+        render_process_diagram()
+        ideas = [
+            ("1. Opinioni e verifiche restano separate",
+             "Le stelle dicono come si è trovato l'utente; le verifiche dicono se il sistema ha risposto bene. "
+             "Non vengono mai mescolate in un unico voto."),
+            ("2. «Non controllato» non vuol dire «corretto»",
+             "Se una risposta non è stata verificata, non la contiamo come giusta."),
+            ("3. Si pubblicano anche le critiche",
+             "La redazione controlla come è scritta la recensione, non se è positiva o negativa."),
+            ("4. Niente classifiche",
+             "I sistemi sono elencati in ordine alfabetico. Il Trust Score si guarda un sistema alla volta."),
+            ("5. Massima trasparenza",
+             "Conflitti di interesse, limiti delle verifiche e incertezza dei numeri sono sempre dichiarati."),
+        ]
+        cols = st.columns(2)
+        for i, (title, text) in enumerate(ideas):
+            with cols[i % 2].container(border=True):
+                st.markdown(f"**{title}**  \n{text}")
+        st.info(logic.METHODOLOGY_NOTICE, icon="ℹ️")
     with tabs[1]:
-        _render_test_case_tab()
+        use_case = data["use_case"]
+        st.markdown(f"**{use_case['title']}.** Tutti i sistemi ricevono gli stessi quattro documenti fittizi:")
+        cols = st.columns(len(data["dossier"]))
+        for col, doc in zip(cols, data["dossier"]):
+            with col.container(border=True, height=230):
+                st.markdown(f"**{doc['title']}**")
+                bullet_list(doc["content"])
+        st.markdown("#### Le tre domande e la risposta giusta")
+        for c, crit in zip(logic.CRITERIA, data["criteria"]):
+            with st.container(border=True):
+                st.markdown(f"**{logic.CRITERION_SHORT[c]} – {logic.CRITERION_QUESTIONS[c]}**")
+                left, right = st.columns(2)
+                left.markdown(f"✅ **Risposta giusta:** {crit['expected']}")
+                right.markdown(f"❌ **Errore tipico:** {crit['typical_error']}")
+        st.caption(sd.FICTION_NOTE)
     with tabs[2]:
-        _render_legal_tab()
+        glossary = {
+            "Recensione": "Il racconto di un utente che ha usato un sistema di IA per un compito di lavoro.",
+            **{f"Evidenza «{logic.EVIDENCE_PLAIN[k]}»": v for k, v in logic.EVIDENCE_EXPLAINED.items()},
+            "Verifica (criteri C1–C3)": "Il confronto, fatto dalla redazione, tra la risposta del sistema e la "
+                                        "soluzione corretta del caso di prova.",
+            "Validazione metodologica": "Il controllo della redazione su come è fatta la recensione (completezza, "
+                                        "coerenza, conflitti di interesse, dati personali). Non è un giudizio sul "
+                                        "sistema.",
+            "Conflitto di interesse": "Un rapporto con il fornitore (commerciale, di lavoro, un incentivo) che "
+                                      "potrebbe influenzare il giudizio. Viene pubblicato con la recensione.",
+            "Benchmark": "Una prova di laboratorio che ripete lo stesso compito molte volte per misurare "
+                         "l'accuratezza.",
+            "Red teaming": "Una prova di laboratorio che cerca di ingannare il sistema per misurarne la robustezza.",
+            "Trust Score": "Un indicatore sperimentale (0–100) calcolato solo dalle prove di laboratorio, sempre con "
+                           "il suo margine di incertezza.",
+            "Intervallo di incertezza": "L'intervallo in cui plausibilmente cade il valore vero: con poche prove è "
+                                        "largo, con molte prove si restringe.",
+        }
+        for term, meaning in glossary.items():
+            with st.expander(term):
+                st.markdown(meaning)
     with tabs[3]:
-        _render_future_tab()
+        st.markdown("#### Come la redazione verifica le recensioni")
+        bullet_list(list(logic.REVIEW_VERIFICATION_POLICY))
+        with st.expander("Quadro normativo di riferimento (indirizzo, non parere legale)"):
+            bullet_list([
+                "**AI Act, artt. 4, 13, 15** – alfabetizzazione; istruzioni e metriche di accuratezza.",
+                "**AI Act, artt. 50, 53, 55** – trasparenza per specifici sistemi; documentazione dei modelli GPAI.",
+                "**AI Act, artt. 72–73, 85** – monitoraggio e reclami: AI-TRUST può offrire evidenze complementari.",
+                "**AI Act, artt. 56–57, 95** – codici di buone pratiche, sandbox, codici di condotta volontari.",
+                "**L. 132/2025** – principi, professioni intellettuali, pubblica amministrazione.",
+                "**Codice del consumo, artt. 20–23** – trasparenza su come sono verificate le recensioni.",
+                "**GDPR e Digital Services Act** – protezione dei dati e obblighi della piattaforma.",
+            ])
+        st.markdown("#### Limiti di questa PoC")
+        bullet_list([
+            "Tutti i dati sono sintetici: 6 sistemi fittizi, 48 recensioni, un solo caso di prova.",
+            "L'inserimento delle recensioni è simulato: nulla viene salvato.",
+            "Pesi e soglie del Trust Score sono provvisori.",
+            "Le aree «pubblico» e «redazione» sono dimostrative: non esiste controllo degli accessi.",
+        ])
+
+
+# ---------------------------------------------------------------------------
+# Area redazione: recensioni ricevute
+# ---------------------------------------------------------------------------
+
+
+def _render_review_detail(review: dict[str, Any]) -> None:
+    st.markdown(f"### {review['review_id']} · {system_label(review['system_id'])}")
+    st.badge(review["workflow_status"], color=STATUS_BADGE.get(review["workflow_status"], "gray"))
+    if review.get("submitted_in_session"):
+        st.caption("Inserita da te durante questa sessione.")
+    tab_form, tab_path = st.tabs(["Scheda della recensione", "Percorso di validazione"])
+    with tab_form:
+        c1, c2, c3 = st.columns(3)
+        with c1.container(border=True, height=230):
+            st.markdown("**Chi e come**")
+            st.markdown(f"Settore: {review['sector']}  \nFamiliarità con l'IA: {review['ai_familiarity']}  \n"
+                        f"Competenza sul tema: {review['domain_expertise']}  \nUso: {review['access_mode']}, "
+                        f"{review['frequency_of_use'].lower()}  \nData: {review['observation_date']}")
+        with c2.container(border=True, height=230):
+            st.markdown("**Opinione**")
+            st.markdown("  \n".join(f"{logic.RATING_LABELS[f]}: {stars(review[f])}" for f in logic.RATING_FIELDS))
+            st.markdown(f"Giudizio: **{review['final_judgment']}**")
+        with c3.container(border=True, height=230):
+            st.markdown("**Verifica**")
+            st.markdown(f"Evidenza: {logic.EVIDENCE_PLAIN[review['evidence_type']]}  \n" + outcome_chips(review))
+            st.caption(review["verification_notes"])
+        if review["conflict_of_interest"] != logic.NO_CONFLICT:
+            st.warning(f"Conflitto di interesse: {review['conflict_of_interest']}. {review['conflict_notes']}")
+        c1, c2 = st.columns(2)
+        with c1.container(border=True):
+            st.markdown("**Problemi osservati**")
+            bullet_list(review["observed_issues"], "Nessuno indicato.")
+        with c2.container(border=True):
+            st.markdown("**Commenti**")
+            st.markdown(f"👍 {review['strengths']}  \n👎 {review['weaknesses']}  \n💡 {review['user_warnings']}")
+    with tab_path:
+        stages = logic.workflow_stage_states(review)
+        cols = st.columns(len(stages))
+        for col, stage in zip(cols, stages):
+            with col.container(border=True, height=120):
+                st.markdown(f"{STAGE_ICONS.get(stage['state'], '')} **{stage['label']}**")
+                st.caption(f"{stage['state']}{' · ' + stage['date'] if stage['date'] else ''}")
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            st.markdown("**Linea del tempo** (passa il mouse sui punti)")
+            show_chart(chart_timeline(review))
+        with right:
+            with st.container(border=True):
+                st.markdown(f"**Decisione:** {logic.editorial_decision(review)}")
+                request = logic.get_integration_request(review)
+                if request:
+                    st.markdown(f"**Integrazione richiesta** il {request['date']}: {request['note'] or '—'}")
+                st.caption(review["validation_scope"])
+            st.markdown("**Controlli della redazione**")
+            st.markdown("  \n".join(f"{CHECK_ICONS.get(c['outcome'], '')} {c['check']} – *{c['outcome'].lower()}*"
+                                    for c in review["editorial_checks"]))
+            st.caption(f"Nota interna: {review['reviewer_notes']}")
+
+
+def render_reviews() -> None:
+    reviews = all_reviews()
+    st.title("📥 Recensioni ricevute")
+    st.markdown("Area redazione **simulata**: tutte le recensioni, in qualunque stato. **Clicca una riga** della "
+                "tabella per aprire la scheda e il suo percorso di validazione.")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown("**A che punto sono**")
+        show_chart(chart_counts(logic.count_by(reviews, "workflow_status", logic.STATUSES), "Stato",
+                                STATUS_COLORS, height=200))
+    with right:
+        st.markdown("**Quando sono arrivate**")
+        show_chart(chart_monthly(reviews))
+
+    c1, c2, c3 = st.columns(3)
+    sys_filter = c1.multiselect("Sistema", [s["system_id"] for s in logic.filter_systems(load_data()["systems"])],
+                                format_func=system_label, placeholder="Tutti", key="repo_system_id")
+    status_filter = c2.multiselect("Stato", logic.STATUSES, placeholder="Tutti", key="repo_workflow_status")
+    evidence_filter = c3.multiselect("Evidenza", logic.EVIDENCE_TYPES, format_func=logic.EVIDENCE_PLAIN.get,
+                                     placeholder="Tutte", key="repo_evidence_type")
+    filtered = logic.filter_reviews(reviews, {"system_id": sys_filter, "workflow_status": status_filter,
+                                              "evidence_type": evidence_filter})
+    st.markdown(f"**{len(filtered)} recensioni su {len(reviews)}**")
+    if not filtered:
+        st.info("Nessuna recensione con questi filtri. Prova a toglierne qualcuno.")
+        return
+    frame = pd.DataFrame([{
+        "ID": ("🆕 " if r.get("submitted_in_session") else "") + r["review_id"],
+        "Sistema": system_label(r["system_id"]),
+        "Stato": r["workflow_status"],
+        "Evidenza": logic.EVIDENCE_PLAIN[r["evidence_type"]],
+        "Stelle (affidabilità)": stars(r["perceived_reliability"]),
+        "Giudizio": r["final_judgment"],
+        "C1 · C2 · C3": " ".join(OUTCOME_ICONS[r[c]] for c in logic.CRITERIA),
+    } for r in filtered])
+    event = st.dataframe(frame, hide_index=True, on_select="rerun", selection_mode="single-row",
+                         key="repo_table", height=300)
+    rows = event.selection.rows if event is not None else []
+    review = filtered[rows[0]] if rows else filtered[0]
+    if not rows:
+        st.caption("Nessuna riga selezionata: è mostrata la prima della lista.")
+    _render_review_detail(review)
+
+
+# ---------------------------------------------------------------------------
+# Area redazione: osservatorio
+# ---------------------------------------------------------------------------
+
+
+def render_observatory() -> None:
+    data = load_data()
+    reviews = all_reviews()
+    st.title("📊 Osservatorio")
+    st.markdown("Uno sguardo d'insieme su tutte le recensioni (dati sintetici, nessuna conclusione scientifica e "
+                "nessun confronto tra sistemi).")
+    c1, c2 = st.columns(2)
+    sys_filter = c1.multiselect("Sistema", [s["system_id"] for s in logic.filter_systems(data["systems"])],
+                                format_func=system_label, placeholder="Tutti", key="obs_system_id")
+    status_filter = c2.multiselect("Stato", logic.STATUSES, placeholder="Tutti", key="obs_workflow_status")
+    filtered = logic.filter_reviews(reviews, {"system_id": sys_filter, "workflow_status": status_filter})
+    if not filtered:
+        st.info("Nessuna recensione con questi filtri: non ci sono indicatori da mostrare.")
+        return
+    kpis = logic.calculate_kpis(data["systems"], filtered)
+    verification = logic.summarize_verification_results(filtered)
+    gaps = logic.find_perception_gaps(filtered)
+    cols = st.columns(4)
+    cols[0].metric("Recensioni", f"{kpis['reviews']} su {len(reviews)}", border=True)
+    cols[1].metric("Con almeno una verifica", kpis["with_verified_criterion"], border=True)
+    cols[2].metric("Errori trovati / controlli", logic.format_ratio(verification["errors"], verification["checks"]),
+                   border=True)
+    cols[3].metric("Fiducia alta ma errori", len(gaps), border=True,
+                   help="Recensioni con giudizio positivo o affidabilità ≥ 4 stelle, ma almeno un errore verificato.")
+
+    with st.container(border=True):
+        st.markdown("#### La fiducia degli utenti corrisponde alla realtà?")
+        st.markdown("Ogni bolla raggruppa le recensioni verificate con le stesse stelle e lo stesso numero di errori "
+                    "trovati. Le bolle nella **zona sorpresa** (in alto a destra) sono utenti molto fiduciosi in "
+                    "risposte che in realtà contenevano errori.")
+        chart = chart_perception_vs_evidence(filtered)
+        if chart is None:
+            st.caption("Nessuna recensione verificata nella selezione.")
+        else:
+            show_chart(chart)
+    left, right = st.columns(2, gap="large")
+    with left.container(border=True):
+        st.markdown("#### Le verifiche")
+        show_chart(chart_verifications(verification))
+        st.caption("➖ «Non controllabile» non conta come risposta corretta.")
+    with right.container(border=True):
+        st.markdown("#### Le opinioni")
+        show_chart(chart_ratings(filtered))
+    left, right = st.columns(2, gap="large")
+    with left.container(border=True):
+        st.markdown("#### Che tipo di evidenza")
+        counts = logic.count_by(filtered, "evidence_type", logic.EVIDENCE_TYPES)
+        show_chart(chart_counts({logic.EVIDENCE_PLAIN[k]: v for k, v in counts.items()}, "Evidenza",
+                                [GREY, "#8CC2C4", TEAL], height=150))
+    with right.container(border=True):
+        st.markdown("#### Quanto conoscono l'IA i recensori")
+        show_chart(chart_counts(logic.count_by(filtered, "ai_familiarity", logic.LEVELS), "Familiarità",
+                                ["#C9D1D9", "#8CC2C4", TEAL], height=150))
 
 
 # ---------------------------------------------------------------------------
@@ -737,25 +936,28 @@ def render_methodology() -> None:
 def build_pages() -> dict[str, Any]:
     """Pagine dell'applicazione, identificate da una chiave stabile."""
     return {
-        "home": st.Page(render_home, title="Home", url_path="home", default=True),
-        "catalog": st.Page(render_public_catalog, title="Catalogo pubblico", url_path="catalogo"),
-        "experiments": st.Page(render_experiments, title="Prove e Trust Score", url_path="prove"),
-        "method": st.Page(render_methodology, title="Metodo", url_path="metodo"),
-        "reviews": st.Page(render_reviews, title="Recensioni", url_path="recensioni"),
-        "observatory": st.Page(render_observatory, title="Osservatorio", url_path="osservatorio"),
+        "home": st.Page(render_home, title="Inizia qui", icon="🏠", url_path="home", default=True),
+        "catalog": st.Page(render_public_catalog, title="Esplora i sistemi", icon="🔎", url_path="catalogo"),
+        "submit": st.Page(render_submit, title="Lascia una recensione", icon="✍️", url_path="recensisci"),
+        "experiments": st.Page(render_experiments, title="Prove di laboratorio", icon="🧪", url_path="prove"),
+        "method": st.Page(render_methodology, title="Come funziona", icon="📘", url_path="metodo"),
+        "reviews": st.Page(render_reviews, title="Recensioni ricevute", icon="📥", url_path="recensioni"),
+        "observatory": st.Page(render_observatory, title="Osservatorio", icon="📊", url_path="osservatorio"),
     }
 
 
 def main() -> None:
-    st.set_page_config(page_title="AI-TRUST – PoC dimostrativa", layout="wide")
+    st.set_page_config(page_title="AI-TRUST – PoC dimostrativa", page_icon="🤝", layout="wide")
     pages = build_pages()
     navigation = st.navigation({
-        "Per il pubblico": [pages["home"], pages["catalog"], pages["experiments"], pages["method"]],
+        "Per tutti": [pages["home"], pages["catalog"], pages["submit"], pages["experiments"], pages["method"]],
         "Area redazione (simulata)": [pages["reviews"], pages["observatory"]],
     })
     with st.sidebar:
         st.caption("AI-TRUST · ENIA – Dipartimento DS&AI")
         st.caption("PoC dimostrativa · dati interamente sintetici")
+        if session_submissions():
+            st.caption(f"✍️ Recensioni inserite in questa sessione: {len(session_submissions())}")
         errors = load_data()["errors"]
         if errors:
             st.error("Dataset non coerente:\n\n" + "\n".join(f"- {e}" for e in errors))

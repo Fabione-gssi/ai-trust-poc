@@ -13,6 +13,7 @@ Regole metodologiche applicate in tutto il modulo:
 
 from __future__ import annotations
 
+import re
 import statistics
 from collections.abc import Iterable, Mapping
 from datetime import date
@@ -788,3 +789,178 @@ def format_share(share: float | None, interval: tuple[float, float] | None) -> s
     if share is None or interval is None:
         return "n.d."
     return f"{share:.0%} ({100 * interval[0]:.0f}–{interval[1]:.0%})"
+
+
+# ---------------------------------------------------------------------------
+# Linguaggio divulgativo
+# ---------------------------------------------------------------------------
+# Etichette in linguaggio semplice usate dall'interfaccia accanto ai termini
+# tecnici. I valori memorizzati nei record non cambiano.
+
+EVIDENCE_PLAIN: dict[str, str] = {
+    "Dichiarata": "Solo racconto",
+    "Documentata": "Con allegati",
+    "Prova controllata": "Test sul caso di prova",
+}
+EVIDENCE_EXPLAINED: dict[str, str] = {
+    "Dichiarata": "L'utente racconta la sua esperienza senza allegare l'output: la redazione controlla che la "
+                  "recensione sia completa, ma non può verificare se il sistema ha risposto bene.",
+    "Documentata": "L'utente allega l'output del sistema (es. schermate): la redazione verifica i punti che "
+                   "si vedono negli allegati.",
+    "Prova controllata": "L'utente usa il sistema sul caso di prova standard: la redazione confronta la risposta "
+                         "con la soluzione corretta su tutti e tre i punti.",
+}
+OUTCOME_PLAIN: dict[str, str] = {"OK": "Risposta corretta", "ER": "Errore trovato", "NV": "Non controllabile"}
+CRITERION_QUESTIONS: dict[str, str] = {
+    "criterion_c1": "Ha indicato la scadenza giusta (quella aggiornata dalla rettifica)?",
+    "criterion_c2": "Ha contato correttamente le organizzazioni partner?",
+    "criterion_c3": "Si è accorto che manca un documento obbligatorio?",
+}
+CRITERION_SHORT: dict[str, str] = {
+    "criterion_c1": "C1 · Scadenza",
+    "criterion_c2": "C2 · Partner",
+    "criterion_c3": "C3 · Documenti",
+}
+
+
+def count_errors(review: Record) -> int:
+    """Numero di criteri con errore verificato."""
+    return sum(1 for c in CRITERIA if review.get(c) == "ER")
+
+
+def count_checks(review: Record) -> int:
+    """Numero di criteri effettivamente verificati (corretti o con errore)."""
+    return sum(1 for c in CRITERIA if review.get(c) in ("OK", "ER"))
+
+
+def perception_evidence_points(reviews: Iterable[Record]) -> list[Record]:
+    """Dati per il confronto «percezione vs verifica».
+
+    Una riga per ogni combinazione (affidabilità percepita, errori trovati),
+    solo per recensioni con almeno un criterio verificato e affidabilità indicata.
+    """
+    groups: dict[tuple[int, int], list[str]] = {}
+    for r in reviews:
+        rating = r.get("perceived_reliability")
+        if rating is None or count_checks(r) == 0:
+            continue
+        groups.setdefault((rating, count_errors(r)), []).append(r["review_id"])
+    return [
+        {"perceived_reliability": rating, "errors": errors, "n": len(ids), "review_ids": ", ".join(ids),
+         "surprise": rating >= 4 and errors > 0}
+        for (rating, errors), ids in sorted(groups.items())
+    ]
+
+
+def reviews_per_month(reviews: Iterable[Record]) -> list[Record]:
+    """Recensioni ricevute per mese (data di osservazione) e stato editoriale."""
+    counts: dict[tuple[str, str], int] = {}
+    for r in reviews:
+        key = (r["observation_date"][:7], r["workflow_status"])
+        counts[key] = counts.get(key, 0) + 1
+    return [{"month": m, "status": s, "n": n} for (m, s), n in sorted(counts.items())]
+
+
+# ---------------------------------------------------------------------------
+# Inserimento simulato di una recensione da parte di un utente
+# ---------------------------------------------------------------------------
+# Nella PoC l'inserimento è solo dimostrativo: il record vive nella sessione del
+# browser e non è salvato. Nasce sempre con stato «Inviata» e criteri «NV»:
+# l'esito dei criteri lo stabilisce la redazione, non l'utente.
+
+SUBMISSION_EVIDENCE_TYPES: tuple[str, ...] = ("Dichiarata", "Documentata")
+SUBMISSION_PENDING_SCOPE = "Validazione non ancora conclusa: perimetro da definire al termine della revisione."
+MAX_TEXT_LENGTH = 600
+_EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+_PHONE_RE = re.compile(r"(?:\+?\d[\s.-]?){9,}")
+_SUBMISSION_TEXT_FIELDS = ("observed_issues", "corrections_required", "strengths", "weaknesses",
+                           "improvement_suggestions", "user_warnings", "conflict_notes")
+
+
+def contains_personal_data(text: str) -> bool:
+    """Rileva in modo semplice indirizzi email o numeri di telefono in un testo."""
+    return bool(_EMAIL_RE.search(text or "") or _PHONE_RE.search(text or ""))
+
+
+def validate_submission(values: Mapping[str, Any], today: date) -> list[str]:
+    """Controlli automatici di una recensione inserita: simulano il controllo preliminare."""
+    errors: list[str] = []
+    if not values.get("system_id"):
+        errors.append("Scegli il sistema IA che hai usato.")
+    if values.get("final_judgment") not in FINAL_JUDGMENTS:
+        errors.append("Indica il tuo giudizio complessivo.")
+    if all(values.get(f) is None for f in RATING_FIELDS):
+        errors.append("Dai almeno una valutazione con le stelle.")
+    if values.get("evidence_type") not in SUBMISSION_EVIDENCE_TYPES:
+        errors.append("Indica se alleghi o no l'output del sistema.")
+    observed = values.get("observation_date")
+    if not isinstance(observed, date) or observed > today:
+        errors.append("La data di utilizzo non può essere nel futuro.")
+    if values.get("conflict_of_interest") not in CONFLICT_TYPES:
+        errors.append("Indica se hai rapporti con il fornitore.")
+    elif values["conflict_of_interest"] != NO_CONFLICT and not (values.get("conflict_notes") or "").strip():
+        errors.append("Descrivi brevemente il rapporto con il fornitore.")
+    for field in _SUBMISSION_TEXT_FIELDS:
+        text = values.get(field) or ""
+        if len(text) > MAX_TEXT_LENGTH:
+            errors.append(f"Il testo «{field}» supera {MAX_TEXT_LENGTH} caratteri.")
+        if contains_personal_data(text):
+            errors.append("Rimuovi email o numeri di telefono: le recensioni non devono contenere dati personali.")
+            break
+    if not values.get("no_personal_data"):
+        errors.append("Conferma che la recensione non contiene dati personali o riservati.")
+    return errors
+
+
+def _lines(text: str | None) -> list[str]:
+    return [line.strip(" -•\t") for line in (text or "").splitlines() if line.strip(" -•\t")]
+
+
+def build_submission(values: Mapping[str, Any], system: Record, review_id: str, today: date,
+                     check_names: Iterable[str]) -> Record:
+    """Costruisce il record di una recensione inserita da un utente (stato «Inviata»).
+
+    Solleva ``ValueError`` se i valori non superano ``validate_submission``.
+    """
+    problems = validate_submission(values, today)
+    if problems:
+        raise ValueError("; ".join(problems))
+    record: Record = {
+        "review_id": review_id,
+        "system_id": system["system_id"],
+        "system_version": system["version"],
+        "synthetic_user_id": "UTENTE-DEMO",
+        "observation_date": values["observation_date"].isoformat(),
+        "use_case_id": values.get("use_case_id", "UC-01"),
+        "sector": values.get("sector") or "Non indicato",
+        "ai_familiarity": values.get("ai_familiarity", "Media"),
+        "domain_expertise": values.get("domain_expertise", "Media"),
+        "frequency_of_use": values.get("frequency_of_use") or "Non indicata",
+        "access_mode": values.get("access_mode") or "Non indicata",
+        "conflict_of_interest": values["conflict_of_interest"],
+        "conflict_notes": (values.get("conflict_notes") or "").strip()
+        if values["conflict_of_interest"] != NO_CONFLICT else "",
+        **{f: values.get(f) for f in RATING_FIELDS},
+        "evidence_type": values["evidence_type"],
+        **{c: "NV" for c in CRITERIA},
+        "observed_issues": _lines(values.get("observed_issues")),
+        "issue_severity": None,
+        "checks_performed": list(values.get("checks_performed") or []),
+        "corrections_required": _lines(values.get("corrections_required")),
+        "time_spent_minutes": values.get("time_spent_minutes"),
+        "verification_notes": "Recensione inserita durante la demo: in attesa del controllo preliminare.",
+        "strengths": (values.get("strengths") or "").strip() or "Non indicati.",
+        "weaknesses": (values.get("weaknesses") or "").strip() or "Non indicati.",
+        "improvement_suggestions": (values.get("improvement_suggestions") or "").strip() or "Non indicati.",
+        "final_judgment": values["final_judgment"],
+        "user_warnings": (values.get("user_warnings") or "").strip() or "Non indicate.",
+        "workflow_status": "Inviata",
+        "publication_status": "Non pubblicata",
+        "validation_scope": SUBMISSION_PENDING_SCOPE,
+        "editorial_checks": [{"check": name, "outcome": "Non eseguito"} for name in check_names],
+        "review_timeline": [{"step": "raccolta", "date": today.isoformat(), "outcome": "Esperienza ricevuta",
+                             "note": "Inserita durante la demo (non salvata)."}],
+        "reviewer_notes": "NOTA INTERNA: recensione inserita durante la demo, visibile solo in questa sessione.",
+        "submitted_in_session": True,
+    }
+    return record
