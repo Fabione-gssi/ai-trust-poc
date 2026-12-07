@@ -18,7 +18,29 @@ class DatasetTests(unittest.TestCase):
         self.use_case = sd.load_use_case()
 
     def test_dataset_is_valid(self) -> None:
-        self.assertEqual(logic.validate_dataset(self.systems, self.reviews, [self.use_case]), [])
+        self.assertEqual(logic.validate_dataset(self.systems, self.reviews, [self.use_case],
+                                                sd.load_protocols(), sd.load_experiments()), [])
+
+    def test_conflicts_of_interest(self) -> None:
+        declared = {r["review_id"]: r["conflict_of_interest"] for r in self.reviews
+                    if r["conflict_of_interest"] != logic.NO_CONFLICT}
+        self.assertEqual(set(declared), {"R05", "R11"})
+        broken = copy.deepcopy(self.reviews)
+        broken[0]["conflict_of_interest"] = "Incentivo per la recensione"
+        self.assertTrue(any("senza descrizione" in e for e in logic.validate_dataset(self.systems, broken)))
+        broken[0]["conflict_of_interest"] = "Altro"
+        self.assertTrue(any("conflitto di interesse non ammesso" in e
+                            for e in logic.validate_dataset(self.systems, broken)))
+
+    def test_conflict_check_in_editorial_checks(self) -> None:
+        for r in self.reviews:
+            names = [c["check"] for c in r["editorial_checks"]]
+            self.assertIn("Dichiarazione dei conflitti di interesse", names)
+
+    def test_provider_information_is_declared(self) -> None:
+        for s in self.systems:
+            self.assertIn("ai_act_category_declared", s)
+            self.assertIn("Bugiardino", s["bugiardino_status"])
 
     def test_counts(self) -> None:
         self.assertEqual(len(self.systems), 3)
@@ -290,6 +312,19 @@ class PublicSummaryTests(unittest.TestCase):
         self.assertEqual(summary["n_with_verified_evidence"], 1)
         self.assertIn("dichiarate", summary["narrative"])
 
+    def test_conflicts_shown_in_public_data(self) -> None:
+        summary = self._summary("SYS-02")
+        self.assertEqual(summary["n_with_conflicts"], 1)
+        r05 = next(r for r in self.reviews if r["review_id"] == "R05")
+        self.assertEqual(logic.build_public_review_view(r05)["conflict_of_interest"],
+                         "Rapporto commerciale con il fornitore")
+
+    def test_critical_reviews_are_published(self) -> None:
+        # La pubblicazione non dipende dal giudizio: tra le pubblicate ci sono errori e giudizi non positivi.
+        published = logic.get_published_reviews(self.reviews)
+        self.assertTrue(any(logic.find_perception_gaps(published)))
+        self.assertTrue(any(r["final_judgment"] != "Positivo" for r in published))
+
     def test_no_internal_notes_in_summary(self) -> None:
         serialized = json.dumps([self._summary(s) for s in self.systems], ensure_ascii=False)
         self.assertNotIn("NOTA INTERNA", serialized)
@@ -326,6 +361,71 @@ class PublicSummaryTests(unittest.TestCase):
 
     def test_summary_is_deterministic(self) -> None:
         self.assertEqual(self._summary("SYS-01"), self._summary("SYS-01"))
+
+
+class ExperimentTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.systems = sd.load_systems()
+        self.protocols = sd.load_protocols()
+        self.experiments = sd.load_experiments()
+
+    def _for(self, system_id: str) -> list:
+        return [e for e in self.experiments if e["system_id"] == system_id]
+
+    def test_experiments_valid(self) -> None:
+        self.assertEqual(logic.validate_experiments(self.systems, self.protocols, self.experiments), [])
+
+    def test_invalid_experiment_detected(self) -> None:
+        broken = copy.deepcopy(self.experiments)
+        broken[0]["results"][0]["passed"] = 11
+        self.assertTrue(any("risultati non validi" in e
+                            for e in logic.validate_experiments(self.systems, self.protocols, broken)))
+        broken = copy.deepcopy(self.experiments)
+        broken[0]["system_version"] = "9.9"
+        self.assertTrue(any("versione" in e for e in logic.validate_experiments(self.systems, self.protocols, broken)))
+
+    def test_wilson_interval(self) -> None:
+        low, high = logic.wilson_interval(23, 30)
+        self.assertAlmostEqual(low, 0.5907, places=3)
+        self.assertAlmostEqual(high, 0.8821, places=3)
+        self.assertEqual(logic.wilson_interval(0, 0), None)
+        self.assertEqual(logic.wilson_interval(10, 10)[1], 1.0)
+
+    def test_in_progress_experiments_excluded(self) -> None:
+        summary = logic.summarize_experiments(self._for("SYS-03"), self.protocols)
+        self.assertEqual(summary["robustness"]["checks"], 0)
+        self.assertEqual(summary["accuracy"]["checks"], 30)
+
+    def test_trust_score_reference_values(self) -> None:
+        lexi = logic.compute_trust_score(self._for("SYS-01"), self.protocols)
+        self.assertEqual((lexi["status"], lexi["value"], lexi["low"], lexi["high"]), ("Calcolato", 72, 53, 86))
+        bando = logic.compute_trust_score(self._for("SYS-02"), self.protocols)
+        self.assertEqual((bando["value"], bando["low"], bando["high"]), (84, 65, 94))
+
+    def test_trust_score_not_computable_with_insufficient_data(self) -> None:
+        docu = logic.compute_trust_score(self._for("SYS-03"), self.protocols)
+        self.assertEqual(docu["status"], "Non calcolabile")
+        self.assertIsNone(docu["value"])
+        self.assertTrue(docu["reasons"])
+        empty = logic.compute_trust_score([], self.protocols)
+        self.assertEqual(empty["status"], "Non calcolabile")
+
+    def test_trust_score_single_system_only(self) -> None:
+        with self.assertRaises(ValueError):
+            logic.compute_trust_score(self.experiments, self.protocols)
+
+    def test_trust_score_ignores_reviews(self) -> None:
+        # Le recensioni non sono un input: cambiarle non può alterare il punteggio.
+        before = logic.compute_trust_score(self._for("SYS-01"), self.protocols)
+        reviews = sd.load_reviews()
+        for r in reviews:
+            r["perceived_reliability"] = 1
+        after = logic.compute_trust_score(self._for("SYS-01"), self.protocols)
+        self.assertEqual(before, after)
+        self.assertNotIn("reviews", logic.compute_trust_score.__code__.co_varnames)
+
+    def test_weights_sum_to_one(self) -> None:
+        self.assertAlmostEqual(sum(logic.TRUST_SCORE_WEIGHTS.values()), 1.0)
 
 
 if __name__ == "__main__":

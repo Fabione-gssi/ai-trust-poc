@@ -68,6 +68,8 @@ def load_data() -> dict[str, Any]:
     systems = sd.load_systems()
     reviews = sd.load_reviews()
     use_case = sd.load_use_case()
+    protocols = sd.load_protocols()
+    experiments = sd.load_experiments()
     return {
         "systems": systems,
         "reviews": reviews,
@@ -75,7 +77,9 @@ def load_data() -> dict[str, Any]:
         "dossier": sd.load_dossier(),
         "criteria": sd.load_reference_criteria(),
         "reference_table": sd.load_reference_table(),
-        "errors": logic.validate_dataset(systems, reviews, [use_case]),
+        "protocols": protocols,
+        "experiments": experiments,
+        "errors": logic.validate_dataset(systems, reviews, [use_case], protocols, experiments),
     }
 
 
@@ -284,6 +288,11 @@ def _render_section_c(review: dict[str, Any], key: str) -> None:
     with c4:
         readonly_field("Competenza nel dominio", review["domain_expertise"], f"{key}_dom")
     st.caption("La familiarità con l'IA e la competenza nel dominio applicativo sono rilevate separatamente.")
+    c1, c2 = st.columns([1, 3])
+    with c1:
+        readonly_field("Conflitti di interesse", review["conflict_of_interest"], f"{key}_coi")
+    with c2:
+        readonly_field("Descrizione del conflitto", review["conflict_notes"], f"{key}_coi_notes")
 
 
 def _render_section_d(review: dict[str, Any]) -> None:
@@ -369,8 +378,9 @@ def render_home() -> None:
         st.markdown(
             "- AI-TRUST **non certifica i sistemi IA** recensiti, ma la qualità metodologica del processo di "
             "recensione.\n"
-            "- Non produce classifiche, non attribuisce punteggi complessivi di affidabilità e non raccomanda "
-            "prodotti.\n"
+            "- Non produce classifiche e non raccomanda prodotti; le recensioni non ricevono punteggi.\n"
+            "- Le prove sperimentali di laboratorio (benchmark e red teaming) sono separate dalle recensioni; un "
+            "eventuale Trust Score, in bozza, si basa solo su di esse e riporta sempre l'incertezza.\n"
             "- Ogni valutazione è riferita a sistema, versione, compito e condizioni d'uso.\n"
             "- Percezioni, evidenze, esiti delle verifiche e stato editoriale restano distinguibili.\n"
             "- Le recensioni ricevute non sono pubblicate automaticamente."
@@ -406,6 +416,7 @@ def render_home() -> None:
         st.markdown("**Lettore finale**")
         st.caption("Che cosa consulterebbe un futuro utente.")
         st.page_link(pages["catalog"])
+        st.page_link(pages["experiments"])
         st.page_link(pages["method"])
 
 
@@ -448,6 +459,23 @@ def render_system_registry() -> None:
         linked = logic.reviews_for_system(data["reviews"], system["system_id"])
         st.metric("Esperienze sintetiche associate (tutti gli stati)", len(linked))
         st.caption("Conteggio descrittivo: il numero di esperienze non è un indicatore di qualità.")
+    with st.container(border=True):
+        st.markdown("**Informazioni dichiarate dal fornitore** · non verificate nella PoC")
+        left, right = st.columns(2)
+        with left:
+            st.markdown(f"**Classificazione AI Act dichiarata:** {system['ai_act_category_declared']}")
+            st.markdown("**Documentazione del fornitore**")
+            bullet_list(system["provider_documentation"])
+            st.markdown("**Metriche dichiarate**")
+            bullet_list(system["declared_metrics"], "Nessuna metrica dichiarata.")
+        with right:
+            st.markdown("**Limitazioni note dichiarate**")
+            bullet_list(system["known_limitations"])
+            st.markdown(f"**Scheda informativa:** {system['bugiardino_status']}")
+        st.caption("Le informazioni del fornitore sono riportate come dichiarate: AI-TRUST non le verifica e "
+                   "non le usa come evidenze. La classificazione ai sensi dell'AI Act spetta ai soggetti obbligati.")
+        experiments = logic.get_concluded_experiments(data["experiments"], system["system_id"])
+        st.caption(f"Prove sperimentali concluse su questo sistema: {len(experiments)}.")
     with st.container(border=True):
         st.markdown("**Fonti e limiti informativi**")
         st.markdown(f"- Fonte: {system['info_source']}.\n"
@@ -661,11 +689,13 @@ def render_observatory() -> None:
 def _render_public_summary(summary: dict[str, Any]) -> None:
     st.markdown(f"## {summary['system_name']} · versione {summary['system_version']}")
     st.markdown(f"**Contesto d'uso:** {summary['context']}  \n**Compito svolto:** {summary['task']}")
-    cols = st.columns(3)
+    cols = st.columns(4)
     cols[0].metric("Esperienze pubblicate", summary["n_published"])
     cols[1].metric("Con evidenze verificate",
                    logic.format_ratio(summary["n_with_verified_evidence"], summary["n_published"]))
-    cols[2].metric("Data di riferimento", summary["reference_date"] or "n.d.")
+    cols[2].metric("Con conflitti di interesse dichiarati",
+                   logic.format_ratio(summary["n_with_conflicts"], summary["n_published"]))
+    cols[3].metric("Data di riferimento", summary["reference_date"] or "n.d.")
     with st.container(border=True):
         st.markdown("**Sintesi**")
         st.markdown(summary["narrative"])
@@ -706,6 +736,10 @@ def _render_public_experience(review: dict[str, Any]) -> None:
     with st.expander(title):
         if view["notice"]:
             st.warning(view["notice"])
+        if view["conflict_of_interest"] != logic.NO_CONFLICT:
+            st.warning(f"Conflitto di interesse dichiarato: {view['conflict_of_interest']}. {view['conflict_notes']}")
+        else:
+            st.caption("Conflitti di interesse: nessuno dichiarato.")
         left, right = st.columns(2)
         with left:
             st.markdown("**Percezioni dell'utilizzatore**")
@@ -731,6 +765,9 @@ def render_public_catalog() -> None:
                 "Simulazione di ciò che consulterebbe un futuro utente di AI-TRUST. Sono mostrate **solo** le "
                 "esperienze con stato *Pubblicata*; i sistemi sono elencati in ordine alfabetico, senza classifiche.")
     st.info(logic.METHODOLOGY_NOTICE, icon="ℹ️")
+    with st.expander("Come sono verificate queste recensioni", expanded=True):
+        bullet_list(list(logic.REVIEW_VERIFICATION_POLICY))
+        st.caption("Dettagli nella pagina «Metodo e limiti della PoC».")
     published = logic.get_published_reviews(data["reviews"])
     c1, c2, c3 = st.columns(3)
     query = c1.text_input("Cerca per nome del sistema", placeholder="es. DocuMind")
@@ -753,8 +790,132 @@ def render_public_catalog() -> None:
         st.caption("Nessuna esperienza pubblicata per i filtri selezionati.")
     for review in system_reviews:
         _render_public_experience(review)
+    _render_experiments_block(system)
     st.caption("Le valutazioni non sono rappresentative dell'affidabilità generale del sistema. "
                + logic.METHODOLOGY_NOTICE)
+
+
+def render_trust_score(result: dict[str, Any]) -> None:
+    """Trust Score sperimentale con incertezza, oppure i motivi per cui non è calcolabile."""
+    if result["status"] == "Calcolato":
+        st.metric("Trust Score sperimentale (bozza)", f"{result['value']} / 100",
+                  help="Intervallo indicativo tra parentesi; vedi il metodo.")
+        st.markdown(f"Intervallo indicativo: **{result['low']}–{result['high']}**")
+    else:
+        st.metric("Trust Score sperimentale (bozza)", "Non calcolabile")
+        bullet_list(result["reasons"])
+    st.caption(result["notice"])
+
+
+def dimensions_frame(result: dict[str, Any]) -> pd.DataFrame:
+    return pd.DataFrame([{
+        "Dimensione": d["label"],
+        "Verifiche superate": logic.format_ratio(d["passed"], d["checks"]),
+        "Quota (IC 95%)": logic.format_share(d["share"], d["interval"]),
+        "Peso": f"{result['weights'][key]:.0%}",
+    } for key, d in result["dimensions"].items()])
+
+
+def _render_experiments_block(system: dict[str, Any]) -> None:
+    data = load_data()
+    experiments = [e for e in data["experiments"] if e["system_id"] == system["system_id"]]
+    result = logic.compute_trust_score(logic.get_concluded_experiments(experiments), data["protocols"])
+    st.markdown("### Prove sperimentali di laboratorio")
+    with st.container(border=True):
+        st.caption("Risultati separati dalle recensioni: prove ripetute con protocollo fisso, condotte dal "
+                   "laboratorio. Non entrano nella sintesi delle esperienze.")
+        left, right = st.columns([2, 1], gap="large")
+        left.markdown("**Risultati per dimensione**")
+        with left:
+            static_table(dimensions_frame(result))
+        with right:
+            render_trust_score(result)
+        st.page_link(build_pages()["experiments"], label="Protocolli, prove e metodo di calcolo")
+
+
+def render_experiments() -> None:
+    data = load_data()
+    view_header("Prove sperimentali e Trust Score",
+                "Benchmark e red teaming condotti con protocolli fissi, **separati dalle recensioni**. Il Trust "
+                "Score è una **bozza metodologica**: si calcola su un sistema alla volta, solo su prove concluse e "
+                "sempre con la sua incertezza.")
+    st.warning(logic.TRUST_SCORE_NOTICE, icon="⚠️")
+    system = select_system(logic.filter_systems(data["systems"]), "Sistema", key="exp_system", as_radio=True)
+    protocols = logic.index_by_id(data["protocols"], "protocol_id")
+    experiments = [e for e in data["experiments"] if e["system_id"] == system["system_id"]]
+    result = logic.compute_trust_score(logic.get_concluded_experiments(experiments), data["protocols"])
+
+    left, right = st.columns([2, 1], gap="large")
+    with left:
+        st.markdown(f"### {system_label(system['system_id'])}")
+        static_table(dimensions_frame(result))
+    with right.container(border=True):
+        render_trust_score(result)
+
+    st.markdown("### Prove registrate")
+    if not experiments:
+        st.info("Nessuna prova sperimentale registrata per questo sistema.")
+    for exp in experiments:
+        protocol = protocols[exp["protocol_id"]]
+        labels = {i["item_id"]: i["label"] for i in protocol["items"]}
+        used = "usata nel calcolo" if exp["status"] == logic.CONCLUDED_STATUS else "esclusa dal calcolo"
+        with st.expander(f"{exp['experiment_id']} · {protocol['name']} · {exp['status']} ({used}) · {exp['date']}"):
+            static_table(pd.DataFrame([{
+                "Item": labels[r["item_id"]],
+                "Esecuzioni": r["runs"],
+                "Superate": r["passed"],
+                "Quota (IC 95%)": logic.format_share(r["passed"] / r["runs"] if r["runs"] else None,
+                                                     logic.wilson_interval(r["passed"], r["runs"])),
+            } for r in exp["results"]]))
+            st.markdown(f"**Eseguita da:** {exp['executed_by']}  \n**Campionamento:** {exp['sampling']}  \n"
+                        f"**Finanziamenti e conflitti di interesse:** {exp['funding_and_conflicts']}  \n"
+                        f"**Note:** {exp['notes']}")
+
+    st.markdown("### Protocolli")
+    cols = st.columns(len(data["protocols"]))
+    for col, protocol in zip(cols, data["protocols"]):
+        with col.container(border=True):
+            st.markdown(f"**{protocol['protocol_id']} – {protocol['name']}** ({protocol['protocol_type']})")
+            st.markdown(protocol["procedure"])
+            st.caption(f"Regola di superamento: {protocol['success_rule']}")
+            bullet_list([i["label"] for i in protocol["items"]])
+
+    with st.container(border=True):
+        st.markdown("### Metodo di calcolo")
+        bullet_list(list(logic.TRUST_SCORE_METHOD))
+        st.caption("Il punteggio è mostrato per un sistema alla volta: la PoC non produce tabelle o grafici di "
+                   "confronto tra sistemi.")
+
+
+def _render_legal_framework() -> None:
+    st.markdown("Riferimenti tratti dalla nota progettuale ENIA (dicembre 2026). **Quadro di indirizzo, non "
+                "parere legale**: prima di ogni candidatura vanno verificati testi vigenti, decorrenze e atti attuativi.")
+    st.markdown("#### Reg. (UE) 2024/1689 – AI Act")
+    static_table(pd.DataFrame([
+        {"Articoli": "4, 13, 15", "Rilevanza": "Alfabetizzazione; istruzioni e metriche di accuratezza per i sistemi ad alto rischio."},
+        {"Articoli": "9–11, 14, 26–27", "Rilevanza": "Gestione dei rischi, dati, documentazione, supervisione, obblighi dei deployer."},
+        {"Articoli": "50, 53, 55", "Rilevanza": "Trasparenza per specifici sistemi; documentazione dei modelli GPAI."},
+        {"Articoli": "72–73, 85", "Rilevanza": "Monitoraggio post-commercializzazione, incidenti, reclami: AI-TRUST può produrre evidenze complementari."},
+        {"Articoli": "56–57, 95", "Rilevanza": "Codici di buone pratiche, sandbox e codici di condotta volontari."},
+    ]))
+    st.markdown("#### Legge 23 settembre 2025, n. 132")
+    static_table(pd.DataFrame([
+        {"Articoli": "1, 3, 4", "Rilevanza": "Principi generali, affidabilità, trasparenza, protezione dei dati."},
+        {"Articoli": "13", "Rilevanza": "Professioni intellettuali: informazione chiara al destinatario della prestazione."},
+        {"Articoli": "14", "Rilevanza": "Pubblica amministrazione: conoscibilità e tracciabilità."},
+    ]))
+    st.markdown("#### Garanzie specifiche per la piattaforma")
+    bullet_list([
+        "Codice del consumo (artt. 20–23, come modificati dal D.Lgs. 26/2023): trasparenza sulle modalità di "
+        "verifica delle recensioni e divieto di pratiche ingannevoli. Nella PoC: riquadro «Come sono verificate "
+        "queste recensioni» nel catalogo.",
+        "GDPR (Reg. UE 2016/679) e, secondo la configurazione del servizio, Digital Services Act (Reg. UE 2022/2065).",
+        "Separazione tra recensioni e risultati sperimentali, con campionamento, incertezza, ponderazioni e "
+        "conflitti di interesse documentati. Nella PoC: pagina «Prove sperimentali e Trust Score» e campo "
+        "conflitti di interesse nella scheda.",
+        "Un Trust Score scientifico non equivale a una certificazione accreditata né a una valutazione ufficiale "
+        "di conformità.",
+    ])
 
 
 def render_methodology() -> None:
@@ -762,7 +923,7 @@ def render_methodology() -> None:
     view_header("Metodo e limiti della PoC",
                 "Fondamenti metodologici di AI-TRUST e limiti di questa dimostrazione.")
     tabs = st.tabs(["Finalità", "Evidenze e stati", "Dossier sintetico", "Soluzione di riferimento",
-                    "Regole e limiti", "Architettura futura"])
+                    "Regole e limiti", "Quadro normativo", "Architettura futura"])
     with tabs[0]:
         st.markdown(
             "AI-TRUST ha una finalità **scientifica e informativa**: raccogliere esperienze d'uso dei sistemi IA in "
@@ -772,11 +933,13 @@ def render_methodology() -> None:
             "1. caratteristiche documentate dei sistemi IA;\n"
             "2. esperienze e valutazioni soggettive degli utilizzatori;\n"
             "3. evidenze osservabili e verificabili;\n"
-            "4. risultati di eventuali prove controllate;\n"
+            "4. risultati di prove sperimentali di laboratorio (benchmark e red teaming), tenuti separati "
+            "dalle recensioni;\n"
             "5. validazione metodologica delle recensioni.\n\n"
             "**Giudizio soggettivo ed evidenza verificabile** non sono equivalenti: un utilizzatore può esprimere "
             "un giudizio molto positivo anche quando l'output contiene un errore verificato (nella PoC: R01, R06, "
-            "R09). Per questo percezioni ed esiti delle verifiche non sono mai aggregati in un punteggio unico."
+            "R09). Per questo percezioni ed esiti delle verifiche non sono mai aggregati in un punteggio unico; "
+            "il Trust Score in bozza usa solo prove di laboratorio."
         )
     with tabs[1]:
         st.markdown("#### Tipi di evidenza")
@@ -785,9 +948,13 @@ def render_methodology() -> None:
              "Verificabile solo la completezza formale."},
             {"Tipo": "Documentata", "Significato": "Esperienza corredata di allegati (es. schermate): verificabili "
              "solo i criteri coperti dagli allegati."},
-            {"Tipo": "Prova controllata", "Significato": "Compito svolto sul dossier di riferimento; output "
-             "confrontato con la soluzione di riferimento."},
+            {"Tipo": "Prova controllata", "Significato": "Compito svolto dall'utilizzatore sul dossier di "
+             "riferimento (una esecuzione); output confrontato dalla redazione con la soluzione di riferimento."},
         ]))
+        st.caption("La «prova controllata» di una recensione resta un'esperienza d'uso: le prove sperimentali di "
+                   "laboratorio, con esecuzioni ripetute e protocollo fisso, sono un'entità distinta.")
+        st.markdown("#### Come sono verificate le recensioni")
+        bullet_list(list(logic.REVIEW_VERIFICATION_POLICY))
         st.markdown("#### Stati editoriali")
         static_table(pd.DataFrame([
             {"Stato": "Inviata", "Significato": "Esperienza ricevuta, in attesa del controllo preliminare."},
@@ -828,7 +995,8 @@ def render_methodology() -> None:
             "7. Per le recensioni dichiarate la verifica riguarda il processo, non la correttezza dell'output.\n"
             "8. Le sintesi pubbliche usano esclusivamente le recensioni pubblicate.\n"
             "9. Le recensioni approvate ma non pubblicate non alimentano le sintesi pubbliche.\n"
-            "10. Valutazioni soggettive ed evidenze non sono aggregate in un punteggio unico.\n"
+            "10. Valutazioni soggettive ed evidenze non sono aggregate in un punteggio unico; il Trust Score "
+            "in bozza usa solo prove di laboratorio concluse e riporta l'incertezza.\n"
             "11. Le frequenze di errore riportano sempre numeratore e denominatore.\n"
             "12. Dai dodici casi sintetici non si traggono conclusioni statistiche generalizzabili."
         )
@@ -840,6 +1008,8 @@ def render_methodology() -> None:
             "- Le viste per ruolo non costituiscono un controllo di accesso."
         )
     with tabs[5]:
+        _render_legal_framework()
+    with tabs[6]:
         st.markdown("Componenti della PoC e possibile evoluzione. Le funzionalità della colonna "
                     "*Futura piattaforma* **non sono implementate**.")
         static_table(pd.DataFrame([
@@ -849,7 +1019,11 @@ def render_methodology() -> None:
             {"Componente": "Revisione", "PoC": "Stati precaricati", "Futura piattaforma": "Workflow con ruoli e autorizzazioni"},
             {"Componente": "Pubblicazione", "PoC": "Viste simulate", "Futura piattaforma": "Processo editoriale effettivo"},
             {"Componente": "Osservatorio", "PoC": "Statistiche sintetiche", "Futura piattaforma": "Analisi di esperienze reali"},
-            {"Componente": "Sicurezza", "PoC": "Nessun dato reale", "Futura piattaforma": "Controlli e protezione dei dati"},
+            {"Componente": "Prove sperimentali", "PoC": "Risultati simulati", "Futura piattaforma": "Laboratorio con protocolli pubblicati e riproducibili"},
+            {"Componente": "Trust Score", "PoC": "Bozza su dati sintetici", "Futura piattaforma": "Metodologia validata con partner scientifici"},
+            {"Componente": "Moderazione", "PoC": "Controlli editoriali simulati", "Futura piattaforma": "Segnalazioni, contestazioni e tracciabilità delle decisioni"},
+            {"Componente": "Trasparenza verso i consumatori", "PoC": "Informativa simulata", "Futura piattaforma": "Informativa sulla verifica delle recensioni (Codice del consumo)"},
+            {"Componente": "Sicurezza e dati", "PoC": "Nessun dato reale", "Futura piattaforma": "Protezione dei dati (GDPR) e obblighi DSA secondo la configurazione"},
         ]))
 
 
@@ -868,6 +1042,7 @@ def build_pages() -> dict[str, Any]:
         "workflow": st.Page(render_validation_workflow, title="Workflow di validazione", url_path="workflow"),
         "observatory": st.Page(render_observatory, title="Dashboard / Osservatorio", url_path="osservatorio"),
         "catalog": st.Page(render_public_catalog, title="Catalogo pubblico", url_path="catalogo"),
+        "experiments": st.Page(render_experiments, title="Prove sperimentali e Trust Score", url_path="prove"),
         "method": st.Page(render_methodology, title="Metodo e limiti della PoC", url_path="metodo"),
     }
 
@@ -879,7 +1054,7 @@ def main() -> None:
         "Presentazione": [pages["home"]],
         "Area interna simulata": [pages["registry"], pages["form"], pages["repository"],
                                   pages["workflow"], pages["observatory"]],
-        "Consultazione": [pages["catalog"], pages["method"]],
+        "Consultazione": [pages["catalog"], pages["experiments"], pages["method"]],
     })
     with st.sidebar:
         st.caption("AI-TRUST · ENIA – Dipartimento DS&AI")

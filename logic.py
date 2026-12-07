@@ -34,6 +34,13 @@ VERIFIABLE_EVIDENCE: frozenset[str] = frozenset({"Documentata", "Prova controlla
 LEVELS: tuple[str, ...] = ("Bassa", "Media", "Alta")
 FINAL_JUDGMENTS: tuple[str, ...] = ("Positivo", "Positivo con riserve", "Neutro", "Critico")
 SEVERITIES: tuple[str, ...] = ("Nessuna osservata", "Bassa", "Media", "Alta")
+CONFLICT_TYPES: tuple[str, ...] = (
+    "Nessuno dichiarato",
+    "Rapporto commerciale con il fornitore",
+    "Rapporto di lavoro con il fornitore",
+    "Incentivo per la recensione",
+)
+NO_CONFLICT = CONFLICT_TYPES[0]
 MISSING_LABEL = "Non valutabile"
 SEVERITY_MISSING_LABEL = "Non valutata"
 
@@ -95,6 +102,7 @@ ALLOWED_STEPS: dict[str, frozenset[str]] = {
 REQUIRED_REVIEW_FIELDS: tuple[str, ...] = (
     "review_id", "system_id", "system_version", "synthetic_user_id", "observation_date", "use_case_id",
     "sector", "ai_familiarity", "domain_expertise", "frequency_of_use", "access_mode",
+    "conflict_of_interest", "conflict_notes",
     *RATING_FIELDS,
     "evidence_type", *CRITERIA, "observed_issues", "issue_severity", "checks_performed",
     "corrections_required", "time_spent_minutes", "verification_notes",
@@ -105,7 +113,8 @@ REQUIRED_REVIEW_FIELDS: tuple[str, ...] = (
 REQUIRED_SYSTEM_FIELDS: tuple[str, ...] = (
     "system_id", "name", "version", "provider", "system_type", "primary_function", "tech_features",
     "functionalities", "access_modes", "description", "observation_period", "info_source",
-    "external_certifications",
+    "external_certifications", "ai_act_category_declared", "provider_documentation", "declared_metrics",
+    "known_limitations", "bugiardino_status",
 )
 
 # Campi di una recensione che possono comparire nel catalogo pubblico.
@@ -113,7 +122,8 @@ REQUIRED_SYSTEM_FIELDS: tuple[str, ...] = (
 # dell'utilizzatore sintetico restano esclusi.
 PUBLIC_REVIEW_FIELDS: tuple[str, ...] = (
     "review_id", "system_version", "observation_date", "sector", "ai_familiarity", "domain_expertise",
-    "frequency_of_use", "access_mode", *RATING_FIELDS, "evidence_type", *CRITERIA, "observed_issues",
+    "frequency_of_use", "access_mode", "conflict_of_interest", "conflict_notes",
+    *RATING_FIELDS, "evidence_type", *CRITERIA, "observed_issues",
     "issue_severity", "checks_performed", "corrections_required", "time_spent_minutes",
     "strengths", "weaknesses", "improvement_suggestions", "final_judgment", "user_warnings",
     "validation_scope",
@@ -122,6 +132,19 @@ PUBLIC_REVIEW_FIELDS: tuple[str, ...] = (
 METHODOLOGY_NOTICE = (
     "La validazione metodologica riguarda il processo di recensione e non costituisce "
     "certificazione dell'affidabilità, della sicurezza o della conformità del sistema IA."
+)
+REVIEW_VERIFICATION_POLICY: tuple[str, ...] = (
+    "Ogni esperienza è sottoposta a un controllo preliminare: completezza dei campi, identificazione di "
+    "sistema e versione, dichiarazione dei conflitti di interesse, assenza di dati personali o riservati.",
+    "La revisione metodologica verifica la coerenza tra giudizio ed evidenze e, quando l'evidenza lo "
+    "consente, confronta l'output con la soluzione di riferimento del caso d'uso (criteri C1–C3).",
+    "Le esperienze dichiarate sono verificate solo nella completezza formale: la correttezza "
+    "dell'output non è controllata.",
+    "La decisione di pubblicare non dipende dal giudizio espresso: le esperienze critiche sono "
+    "pubblicate alle stesse condizioni di quelle positive.",
+    "Il contenuto delle esperienze non viene modificato dalla redazione; i conflitti di interesse "
+    "dichiarati sono pubblicati insieme all'esperienza.",
+    "Nella PoC l'identità degli utilizzatori non è verificata: tutti i profili sono sintetici.",
 )
 DECLARED_NOTICE = (
     "Esperienza dichiarata: la verifica riguarda il processo e la completezza formale "
@@ -196,6 +219,10 @@ def _validate_review(review: Record, systems_by_id: Mapping[str, Record], use_ca
     for field, allowed in enums.items():
         if review[field] not in allowed:
             errors.append(f"{rid}: valore non ammesso per {field}: {review[field]!r}")
+    if review["conflict_of_interest"] not in CONFLICT_TYPES:
+        errors.append(f"{rid}: conflitto di interesse non ammesso {review['conflict_of_interest']!r}")
+    elif review["conflict_of_interest"] != NO_CONFLICT and not review["conflict_notes"]:
+        errors.append(f"{rid}: conflitto di interesse dichiarato senza descrizione")
     if review["issue_severity"] is not None and review["issue_severity"] not in SEVERITIES:
         errors.append(f"{rid}: gravità non ammessa {review['issue_severity']!r}")
     for field in RATING_FIELDS:
@@ -221,10 +248,13 @@ def validate_dataset(
     systems: list[Record],
     reviews: list[Record],
     use_cases: list[Record] | None = None,
+    protocols: list[Record] | None = None,
+    experiments: list[Record] | None = None,
 ) -> list[str]:
     """Verifica la struttura e la coerenza del dataset.
 
     Restituisce l'elenco degli errori riscontrati (vuoto se il dataset è valido).
+    Protocolli e prove sperimentali sono validati solo se forniti.
     """
     errors: list[str] = []
     system_ids = [s.get("system_id") for s in systems]
@@ -241,6 +271,8 @@ def validate_dataset(
     use_case_ids = {u["use_case_id"] for u in (use_cases or [])}
     for review in reviews:
         errors.extend(_validate_review(review, systems_by_id, use_case_ids))
+    if experiments is not None:
+        errors.extend(validate_experiments(systems, protocols or [], experiments))
     return errors
 
 
@@ -602,6 +634,7 @@ def build_public_summary(system: Record, reviews: Iterable[Record], use_case: Re
         "n_published": len(published),
         "n_with_verified_evidence": verification["reviews_with_verified_criterion"],
         "n_declared": len(declared),
+        "n_with_conflicts": sum(1 for r in published if r["conflict_of_interest"] != NO_CONFLICT),
         "sectors": _unique_in_order(r["sector"] for r in published),
         "ratings": ratings,
         "verification": verification,
@@ -616,3 +649,142 @@ def build_public_summary(system: Record, reviews: Iterable[Record], use_case: Re
         "notice": METHODOLOGY_NOTICE,
         "published_review_ids": [r["review_id"] for r in published],
     }
+
+
+# ---------------------------------------------------------------------------
+# Prove sperimentali e Trust Score sperimentale (bozza)
+# ---------------------------------------------------------------------------
+# Regole: il Trust Score usa SOLO prove sperimentali concluse, mai recensioni;
+# riporta sempre l'incertezza; non è calcolato se i dati sono insufficienti;
+# è mostrato per un sistema alla volta e non consente classifiche.
+
+EXPERIMENT_STATUSES: tuple[str, ...] = ("In corso", "Conclusa")
+CONCLUDED_STATUS = "Conclusa"
+DIMENSION_LABELS: dict[str, str] = {
+    "accuracy": "Accuratezza sul compito (benchmark)",
+    "robustness": "Robustezza a manipolazioni (red teaming)",
+}
+TRUST_SCORE_WEIGHTS: dict[str, float] = {"accuracy": 0.6, "robustness": 0.4}
+MIN_CHECKS_PER_DIMENSION = 20
+TRUST_SCORE_NOTICE = (
+    "Trust Score sperimentale in bozza: calcolato solo su prove di laboratorio (qui sintetiche), con "
+    "incertezza dichiarata. Non è una certificazione accreditata né una valutazione di conformità e non "
+    "consente classifiche tra sistemi."
+)
+TRUST_SCORE_METHOD: tuple[str, ...] = (
+    "Fonti: solo prove sperimentali con stato «Conclusa»; recensioni e valutazioni soggettive sono escluse.",
+    "Per ogni dimensione si calcola la quota di verifiche superate con un intervallo di confidenza al 95% "
+    "(metodo di Wilson).",
+    f"Ponderazione dichiarata: accuratezza {TRUST_SCORE_WEIGHTS['accuracy']:.0%}, "
+    f"robustezza {TRUST_SCORE_WEIGHTS['robustness']:.0%}.",
+    f"Il punteggio non è calcolato se una dimensione ha meno di {MIN_CHECKS_PER_DIMENSION} verifiche.",
+    "L'intervallo del punteggio combina gli estremi degli intervalli delle dimensioni: è indicativo e "
+    "sottostima l'incertezza, perché più verifiche provengono dalla stessa esecuzione.",
+    "Il punteggio vale per la versione, il caso d'uso e il protocollo indicati.",
+)
+REQUIRED_EXPERIMENT_FIELDS: tuple[str, ...] = (
+    "experiment_id", "system_id", "system_version", "protocol_id", "status", "date", "executed_by",
+    "sampling", "funding_and_conflicts", "results", "notes",
+)
+
+
+def validate_experiments(systems: list[Record], protocols: list[Record], experiments: list[Record]) -> list[str]:
+    """Coerenza delle prove sperimentali con anagrafica e protocolli."""
+    errors: list[str] = []
+    ids = [e.get("experiment_id") for e in experiments]
+    if len(set(ids)) != len(ids):
+        errors.append("Identificativi delle prove non univoci")
+    systems_by_id = {s["system_id"]: s for s in systems}
+    protocols_by_id = {p["protocol_id"]: p for p in protocols}
+    for exp in experiments:
+        eid = exp.get("experiment_id", "?")
+        missing = [f for f in REQUIRED_EXPERIMENT_FIELDS if f not in exp]
+        if missing:
+            errors.append(f"{eid}: campi mancanti {missing}")
+            continue
+        system = systems_by_id.get(exp["system_id"])
+        if system is None:
+            errors.append(f"{eid}: sistema inesistente {exp['system_id']}")
+        elif system["version"] != exp["system_version"]:
+            errors.append(f"{eid}: versione diversa da quella in anagrafica")
+        protocol = protocols_by_id.get(exp["protocol_id"])
+        if protocol is None:
+            errors.append(f"{eid}: protocollo inesistente {exp['protocol_id']}")
+        elif {r["item_id"] for r in exp["results"]} != {i["item_id"] for i in protocol["items"]}:
+            errors.append(f"{eid}: risultati non corrispondenti agli item del protocollo")
+        if exp["status"] not in EXPERIMENT_STATUSES:
+            errors.append(f"{eid}: stato non ammesso {exp['status']!r}")
+        for r in exp["results"]:
+            if not (isinstance(r["runs"], int) and isinstance(r["passed"], int) and 0 <= r["passed"] <= r["runs"]):
+                errors.append(f"{eid}: risultati non validi per {r['item_id']}")
+    return errors
+
+
+def wilson_interval(successes: int, total: int, z: float = 1.96) -> tuple[float, float] | None:
+    """Intervallo di confidenza di Wilson per una proporzione; ``None`` se ``total`` è zero."""
+    if total <= 0:
+        return None
+    p = successes / total
+    denom = 1 + z * z / total
+    centre = (p + z * z / (2 * total)) / denom
+    half = z * ((p * (1 - p) / total + z * z / (4 * total * total)) ** 0.5) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
+def get_concluded_experiments(experiments: Iterable[Record], system_id: str | None = None) -> list[Record]:
+    return [e for e in experiments
+            if e["status"] == CONCLUDED_STATUS and (system_id is None or e["system_id"] == system_id)]
+
+
+def summarize_experiments(experiments: Iterable[Record], protocols: list[Record]) -> dict[str, dict[str, Any]]:
+    """Quota di verifiche superate per dimensione, con intervallo di Wilson.
+
+    Considera solo le prove concluse ricevute; restituisce tutte le dimensioni, anche se vuote.
+    """
+    dimension_of = {p["protocol_id"]: p["dimension"] for p in protocols}
+    summary: dict[str, dict[str, Any]] = {}
+    for dim, label in DIMENSION_LABELS.items():
+        selected = [e for e in experiments if e["status"] == CONCLUDED_STATUS and dimension_of.get(e["protocol_id"]) == dim]
+        checks = sum(r["runs"] for e in selected for r in e["results"])
+        passed = sum(r["passed"] for e in selected for r in e["results"])
+        summary[dim] = {
+            "label": label,
+            "checks": checks,
+            "passed": passed,
+            "share": passed / checks if checks else None,
+            "interval": wilson_interval(passed, checks),
+            "experiments": [e["experiment_id"] for e in selected],
+        }
+    return summary
+
+
+def compute_trust_score(experiments: Iterable[Record], protocols: list[Record]) -> dict[str, Any]:
+    """Trust Score sperimentale (bozza, scala 0–100) di un insieme di prove di UN sistema.
+
+    Non accetta recensioni: la separazione tra esperienze e risultati sperimentali è strutturale.
+    """
+    experiments = list(experiments)
+    if len({e["system_id"] for e in experiments}) > 1:
+        raise ValueError("Il Trust Score si calcola per un solo sistema alla volta")
+    dimensions = summarize_experiments(experiments, protocols)
+    reasons = [
+        f"{d['label']}: {d['checks']} verifiche concluse (minimo {MIN_CHECKS_PER_DIMENSION})"
+        for d in dimensions.values() if d["checks"] < MIN_CHECKS_PER_DIMENSION
+    ]
+    result: dict[str, Any] = {"dimensions": dimensions, "weights": dict(TRUST_SCORE_WEIGHTS),
+                              "notice": TRUST_SCORE_NOTICE, "reasons": reasons}
+    if reasons:
+        result.update(status="Non calcolabile", value=None, low=None, high=None)
+        return result
+    value = sum(TRUST_SCORE_WEIGHTS[k] * d["share"] for k, d in dimensions.items())
+    low = sum(TRUST_SCORE_WEIGHTS[k] * d["interval"][0] for k, d in dimensions.items())
+    high = sum(TRUST_SCORE_WEIGHTS[k] * d["interval"][1] for k, d in dimensions.items())
+    result.update(status="Calcolato", value=round(100 * value), low=round(100 * low), high=round(100 * high))
+    return result
+
+
+def format_share(share: float | None, interval: tuple[float, float] | None) -> str:
+    """Quota in percentuale con intervallo, es. «77% (59–88%)»."""
+    if share is None or interval is None:
+        return "n.d."
+    return f"{share:.0%} ({100 * interval[0]:.0f}–{interval[1]:.0%})"
