@@ -1,4 +1,4 @@
-# AI-TRUST – Proof of Concept v1.3
+# AI-TRUST – Proof of Concept v1.4
 
 > **AI-TRUST – PoC dimostrativa | Dati interamente sintetici | Non destinata a valutazioni reali dei sistemi IA**
 >
@@ -24,17 +24,19 @@ contestuale dei sistemi di IA e la **validazione metodologica delle recensioni**
 - percezioni, evidenze, esiti delle verifiche e stato editoriale restano distinguibili;
 - nessuna pubblicazione automatica delle recensioni.
 
-La versione 1.1 recepisce la nota progettuale ENIA *Bugiardino e AI-Trust* (dicembre 2026): Trust Score in
+La versione 1.1 recepisce la nota progettuale ENIA (dicembre 2026): Trust Score in
 bozza, benchmark e red teaming, separazione tra recensioni e risultati sperimentali, conflitti di interesse,
 trasparenza sulla verifica delle recensioni (Codice del consumo), informazioni dichiarate dal fornitore e quadro
 normativo.
+
+La versione 1.4 allinea la raccolta e i dati alla **«AI-TRUST – Scheda di recensione (CL)»** (sezione 5 bis).
 
 La versione 1.3 rende la PoC più divulgativa e interattiva:
 
 - **grafici interattivi** (Altair) al posto delle tabelle, con tooltip e legende cliccabili;
 - spiegazione in tre passi di come funzionano le **verifiche** (caso di prova, tre domande, controllo della
   redazione) e linguaggio semplice (es. «Solo racconto», «Con allegati», «Test sul caso di prova»);
-- nuova vista **Lascia una recensione**: modulo guidato con stelle, controlli automatici (campi obbligatori,
+- nuova vista **Lascia una recensione**: modulo guidato, controlli automatici (campi obbligatori,
   data, conflitti di interesse, dati personali) e passaggio della recensione nella coda della redazione;
 - un **quiz** in Home («ti fideresti?») che mostra la differenza tra opinione e verifica;
 - grafico **«La fiducia corrisponde alla realtà?»** nell'Osservatorio;
@@ -69,7 +71,7 @@ Funzioni principali di `logic.py`: `validate_dataset`, `filter_reviews`, `filter
 |---|---|---|
 | Per tutti | **Inizia qui** | Che cos'è AI-TRUST in tre concetti (opinioni, verifiche, prove di laboratorio), quiz «ti fideresti?», 4 indicatori, punti di partenza. |
 | | **Esplora i sistemi** | Scelta del sistema (ordine alfabetico) e cinque schede: in breve, cosa dicono gli utenti (grafici delle stelle e dei giudizi), cosa ha verificato la redazione (spiegazione in tre passi e grafico degli esiti), recensioni pubblicate filtrabili per settore, scheda del sistema con informazioni dichiarate dal fornitore. |
-| | **Lascia una recensione** | Modulo guidato in cinque passi (simulato, nessun salvataggio); controlli automatici; la recensione entra nella coda della redazione con stato «Inviata» e criteri «non controllabili». |
+| | **Lascia una recensione** | La «Scheda di recensione (CL)», sezioni A–F, più un breve blocco su trasparenza e allegati (simulata, nessun salvataggio); controlli automatici sulle domande obbligatorie; la recensione entra nella coda della redazione con stato «Inviata» e criteri «non controllabili». |
 | | **Prove di laboratorio** | Benchmark e red teaming spiegati in breve; grafico dei risultati con intervallo di incertezza; Trust Score in bozza o motivi per cui non è calcolabile; esiti prova per prova; metodo. |
 | | **Come funziona** | Idee chiave e diagramma del processo, caso di prova con le tre domande, glossario, regole di verifica, quadro normativo e limiti. |
 | Area redazione (simulata) | **Recensioni ricevute** | Grafici per stato e per mese; tabella filtrabile in cui si **clicca una riga** per aprire scheda e percorso di validazione (fasi, linea del tempo interattiva, controlli, decisione). Include le recensioni inserite nella sessione. |
@@ -93,6 +95,44 @@ L'applicazione si apre su `http://localhost:8501`. Dopo l'installazione delle di
 connessione Internet: non effettua chiamate a servizi esterni e non scrive dati su disco.
 Avviare il comando dalla cartella `ai-trust-poc` perché Streamlit carichi il tema in `.streamlit/config.toml`.
 
+## 5 bis. Scheda di recensione (CL) e modello dei dati
+
+Il modulo e i record seguono la scheda allegata al progetto. Corrispondenza domande → campi:
+
+| Scheda | Campo | Valori |
+|---|---|---|
+| A1 Nome, A2 Versione, A4 Fornitore | `system_id`, `system_version` (anagrafica) | ripresi dal catalogo |
+| A3 Tipologia * | `system_type` (anagrafica) | Modello generativo · Applicazione verticale · Servizio integrato |
+| B1 Ambito di utilizzo * | `usage_domain`, `usage_domain_other` | Pubblica Amministrazione · Ricerca · Didattica · Giornalismo · Sanità · Legale · Altro (con descrizione) |
+| B2 Funzione principale * (multipla) | `main_functions` | Generazione testi · Sintesi · Analisi · Supporto decisionale · Altro |
+| B3 Frequenza d'uso * | `frequency_of_use` | Occasionale · Regolare · Intensiva |
+| C1 Tipologia di utente * | `user_type` | Principiante · Intermedio · Esperto |
+| C2 Familiarità con l'IA * | `ai_familiarity` | Bassa · Media · Alta |
+| C3 Settore professionale | `sector` | testo libero |
+| D1–D6 Valutazioni 1–5 + nota breve | `perceived_reliability`, `perceived_completeness`, `clarity`, `errors_hallucinations`, `perceived_usefulness`, `human_review_need`, `rating_notes` | 1 = molto insufficiente · 5 = eccellente |
+| E1 Aspetto positivo o critico | `comment` | testo libero |
+| E2 Riutilizzeresti il sistema? | `reuse_intent` | testo libero |
+| F1 Giudizio complessivo * | `final_judgment` | Adatto allo scopo · Utilizzabile con cautela · Non adatto in questo contesto |
+| F2 Avvertenze per altri utenti | `user_warnings` | testo libero |
+
+Scelte interpretative da confermare con il gruppo di progetto:
+
+- **D4 e D6** seguono la scala della scheda (5 = eccellente): per D4 significa «nessun errore evidente», per D6
+  «revisione umana minima». Il modulo lo indica nell'aiuto della domanda.
+- Le domande con * sono obbligatorie come nella scheda; per la sezione D è richiesta almeno una valutazione.
+- In coda al modulo restano tre domande **aggiunte dalla PoC** e indicate come tali: allegato dell'output
+  (necessario per la verifica dei criteri C1–C3), conflitti di interesse (nota progettuale ENIA) e conferma
+  dell'assenza di dati personali.
+- La data di osservazione non è chiesta: coincide con la data di invio.
+
+Rispetto alla v1.3 i dati sono stati convertiti in modo deterministico: frequenza (prima esperienza/occasionale
+→ Occasionale, settimanale → Regolare, quotidiana → Intensiva), competenza di dominio → tipologia di utente
+(bassa/media/alta → principiante/intermedio/esperto), giudizio finale (positivo → Adatto allo scopo; positivo
+con riserve e neutro → Utilizzabile con cautela; critico → Non adatto in questo contesto), punti di forza e di
+debolezza → commento E1. Sono stati aggiunti ambito B1, funzioni B2, valutazioni D4 e D6, note brevi e risposta
+E2; sono stati eliminati modalità di accesso e tempo di utilizzo, che la scheda non prevede. Le tipologie dei
+sistemi sono state ricondotte alle tre categorie A3.
+
 ## 6. Esecuzione dei test
 
 ```bash
@@ -100,12 +140,13 @@ python -m unittest -v
 python -m compileall app.py synthetic_data.py logic.py test_logic.py
 ```
 
-I 78 test coprono: validità del dataset, unicità degli identificativi, integrità dei riferimenti, distribuzioni
+I 79 test coprono: validità del dataset, unicità degli identificativi, integrità dei riferimenti, distribuzioni
 di profili e stati, corrispondenza con la matrice di riferimento, filtri singoli/combinati/vuoti, esclusione
 delle recensioni non pubblicate, indicatori, conteggio delle verifiche, gestione dei criteri NV, valori
 mancanti, sottoinsiemi vuoti, stati del workflow, assenza di note interne nelle sintesi pubbliche, conflitti di
 interesse, prove sperimentali, intervalli di Wilson, valori del Trust Score, dataset ampliato, dati per i
-grafici e inserimento simulato (campi obbligatori, date future, conflitti, dati personali).
+grafici, vocabolari della scheda e inserimento simulato (domande obbligatorie, «Altro» senza descrizione,
+conflitti, dati personali anche nelle note brevi).
 
 Valori di riferimento del **nucleo R01–R12** (matrice del brief, invariati):
 
@@ -118,7 +159,7 @@ Valori di riferimento del **nucleo R01–R12** (matrice del brief, invariati):
 | Pubblicate con almeno un criterio verificato | 4 |
 | Controlli sui criteri nelle pubblicate | 11 (8 soddisfatti, 3 con errore) |
 
-Valori di riferimento del **dataset completo** (v1.3):
+Valori di riferimento del **dataset completo**:
 
 | Indicatore | Valore |
 |---|---|
@@ -144,7 +185,7 @@ a mano; R13–R48 sono descritte da una riga compatta e completate con testi sta
 - **36 recensioni aggiuntive** (R13–R48): 4 per ciascun sistema del nucleo e 8 per ciascun nuovo sistema,
   con stati, evidenze, settori (anche «Libera professione») e conflitti di interesse variati.
 - Casi intenzionali di **percezione positiva con errore verificato**: R01, R06, R09 nel nucleo; in totale 10.
-- Valori mancanti espliciti (`None`) in alcune valutazioni, nel tempo di utilizzo e nella gravità.
+- Valori mancanti espliciti (`None`) in alcune valutazioni e nella gravità.
 - **Conflitti di interesse** dichiarati: R05 (rapporto commerciale con il fornitore, pubblicata con
   indicazione) e R11 (incentivo per la recensione, ancora da esaminare).
 - **Informazioni del fornitore** per ogni sistema, marcate come dichiarate e non verificate.
@@ -210,7 +251,7 @@ benchmark o red teaming, deployment automatico.
 
 ## 12. Possibili evoluzioni (da discutere)
 
-- Raffinare il questionario A–F e i vocabolari controllati con il gruppo di progetto.
+- Confermare con il gruppo di progetto l'interpretazione di D4 e D6 e le domande aggiuntive della PoC.
 - Definire le regole editoriali reali (chi approva, con quali criteri, con quali tempi).
 - Aggiungere ulteriori casi d'uso e dossier di riferimento.
 - Valutare test di usabilità della scheda e del catalogo con utenti rappresentativi.

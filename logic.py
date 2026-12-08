@@ -33,7 +33,18 @@ EVIDENCE_TYPES: tuple[str, ...] = ("Dichiarata", "Documentata", "Prova controlla
 VERIFIABLE_EVIDENCE: frozenset[str] = frozenset({"Documentata", "Prova controllata"})
 
 LEVELS: tuple[str, ...] = ("Bassa", "Media", "Alta")
-FINAL_JUDGMENTS: tuple[str, ...] = ("Positivo", "Positivo con riserve", "Neutro", "Critico")
+
+# Vocabolari della «Scheda di recensione (CL)» (sezioni A–F).
+SYSTEM_TYPES: tuple[str, ...] = ("Modello generativo", "Applicazione verticale", "Servizio integrato")  # A3
+OTHER = "Altro"
+USAGE_DOMAINS: tuple[str, ...] = ("Pubblica Amministrazione", "Ricerca", "Didattica", "Giornalismo", "Sanità",
+                                  "Legale", OTHER)  # B1
+MAIN_FUNCTIONS: tuple[str, ...] = ("Generazione testi", "Sintesi", "Analisi", "Supporto decisionale", OTHER)  # B2
+FREQUENCIES: tuple[str, ...] = ("Occasionale", "Regolare", "Intensiva")  # B3
+USER_TYPES: tuple[str, ...] = ("Principiante", "Intermedio", "Esperto")  # C1
+FINAL_JUDGMENTS: tuple[str, ...] = ("Adatto allo scopo", "Utilizzabile con cautela",
+                                    "Non adatto in questo contesto")  # F1
+POSITIVE_JUDGMENT = FINAL_JUDGMENTS[0]
 SEVERITIES: tuple[str, ...] = ("Nessuna osservata", "Bassa", "Media", "Alta")
 CONFLICT_TYPES: tuple[str, ...] = (
     "Nessuno dichiarato",
@@ -60,17 +71,36 @@ CRITERION_TOPICS: dict[str, str] = {
 OUTCOMES: tuple[str, ...] = ("OK", "ER", "NV")
 OUTCOME_LABELS: dict[str, str] = {"OK": "Soddisfatto", "ER": "Errore documentato", "NV": "Non verificato"}
 
+# Sezione D della scheda: sei valutazioni su scala 1–5 (1 = molto insufficiente · 5 = eccellente).
+# Per D4 e D6 «eccellente» significa rispettivamente nessun errore evidente e revisione umana minima.
 RATING_FIELDS: tuple[str, ...] = (
     "perceived_reliability",
     "perceived_completeness",
     "clarity",
+    "errors_hallucinations",
     "perceived_usefulness",
+    "human_review_need",
 )
+RATING_CODES: dict[str, str] = dict(zip(RATING_FIELDS, ("D1", "D2", "D3", "D4", "D5", "D6")))
+RATING_QUESTIONS: dict[str, str] = {
+    "perceived_reliability": "Affidabilità dell'output",
+    "perceived_completeness": "Completezza delle risposte",
+    "clarity": "Chiarezza e comprensibilità",
+    "errors_hallucinations": "Presenza di errori evidenti o allucinazioni",
+    "perceived_usefulness": "Utilità rispetto allo scopo dichiarato",
+    "human_review_need": "Necessità di revisione umana",
+}
+RATING_HINTS: dict[str, str] = {
+    "errors_hallucinations": "5 = nessun errore evidente · 1 = errori gravi o frequenti",
+    "human_review_need": "5 = revisione minima · 1 = va rifatto quasi tutto",
+}
 RATING_LABELS: dict[str, str] = {
-    "perceived_reliability": "Affidabilità percepita",
-    "perceived_completeness": "Completezza percepita",
-    "clarity": "Chiarezza",
-    "perceived_usefulness": "Utilità percepita",
+    "perceived_reliability": "D1 Affidabilità",
+    "perceived_completeness": "D2 Completezza",
+    "clarity": "D3 Chiarezza",
+    "errors_hallucinations": "D4 Errori evidenti",
+    "perceived_usefulness": "D5 Utilità",
+    "human_review_need": "D6 Revisione umana",
 }
 RATING_SCALE: tuple[int, ...] = (1, 2, 3, 4, 5)
 
@@ -102,12 +132,13 @@ ALLOWED_STEPS: dict[str, frozenset[str]] = {
 
 REQUIRED_REVIEW_FIELDS: tuple[str, ...] = (
     "review_id", "system_id", "system_version", "synthetic_user_id", "observation_date", "use_case_id",
-    "sector", "ai_familiarity", "domain_expertise", "frequency_of_use", "access_mode",
+    "usage_domain", "usage_domain_other", "main_functions", "frequency_of_use",
+    "user_type", "ai_familiarity", "sector",
     "conflict_of_interest", "conflict_notes",
-    *RATING_FIELDS,
+    *RATING_FIELDS, "rating_notes",
     "evidence_type", *CRITERIA, "observed_issues", "issue_severity", "checks_performed",
-    "corrections_required", "time_spent_minutes", "verification_notes",
-    "strengths", "weaknesses", "improvement_suggestions", "final_judgment", "user_warnings",
+    "corrections_required", "verification_notes",
+    "comment", "reuse_intent", "final_judgment", "user_warnings",
     "workflow_status", "validation_scope", "review_timeline", "publication_status", "reviewer_notes",
     "editorial_checks",
 )
@@ -115,18 +146,18 @@ REQUIRED_SYSTEM_FIELDS: tuple[str, ...] = (
     "system_id", "name", "version", "provider", "system_type", "primary_function", "tech_features",
     "functionalities", "access_modes", "description", "observation_period", "info_source",
     "external_certifications", "ai_act_category_declared", "provider_documentation", "declared_metrics",
-    "known_limitations", "bugiardino_status",
+    "known_limitations",
 )
 
 # Campi di una recensione che possono comparire nel catalogo pubblico.
 # Note interne, timeline editoriale, controlli redazionali e identificativo
 # dell'utilizzatore sintetico restano esclusi.
 PUBLIC_REVIEW_FIELDS: tuple[str, ...] = (
-    "review_id", "system_version", "observation_date", "sector", "ai_familiarity", "domain_expertise",
-    "frequency_of_use", "access_mode", "conflict_of_interest", "conflict_notes",
-    *RATING_FIELDS, "evidence_type", *CRITERIA, "observed_issues",
-    "issue_severity", "checks_performed", "corrections_required", "time_spent_minutes",
-    "strengths", "weaknesses", "improvement_suggestions", "final_judgment", "user_warnings",
+    "review_id", "system_version", "observation_date", "usage_domain", "usage_domain_other", "main_functions",
+    "frequency_of_use", "user_type", "ai_familiarity", "sector", "conflict_of_interest", "conflict_notes",
+    *RATING_FIELDS, "rating_notes", "evidence_type", *CRITERIA, "observed_issues",
+    "issue_severity", "checks_performed", "corrections_required",
+    "comment", "reuse_intent", "final_judgment", "user_warnings",
     "validation_scope",
 )
 
@@ -212,7 +243,9 @@ def _validate_review(review: Record, systems_by_id: Mapping[str, Record], use_ca
         errors.append(f"{rid}: caso d'uso inesistente {review['use_case_id']}")
     enums = {
         "ai_familiarity": LEVELS,
-        "domain_expertise": LEVELS,
+        "user_type": USER_TYPES,
+        "frequency_of_use": FREQUENCIES,
+        "usage_domain": USAGE_DOMAINS,
         "evidence_type": EVIDENCE_TYPES,
         "workflow_status": STATUSES,
         "final_judgment": FINAL_JUDGMENTS,
@@ -220,6 +253,13 @@ def _validate_review(review: Record, systems_by_id: Mapping[str, Record], use_ca
     for field, allowed in enums.items():
         if review[field] not in allowed:
             errors.append(f"{rid}: valore non ammesso per {field}: {review[field]!r}")
+    if review["usage_domain"] == OTHER and not review["usage_domain_other"]:
+        errors.append(f"{rid}: ambito «Altro» senza descrizione")
+    functions = review["main_functions"]
+    if not functions or any(f not in MAIN_FUNCTIONS for f in functions):
+        errors.append(f"{rid}: funzioni principali non valide {functions!r}")
+    if any(k not in RATING_FIELDS for k in review["rating_notes"]):
+        errors.append(f"{rid}: note riferite a valutazioni inesistenti")
     if review["conflict_of_interest"] not in CONFLICT_TYPES:
         errors.append(f"{rid}: conflitto di interesse non ammesso {review['conflict_of_interest']!r}")
     elif review["conflict_of_interest"] != NO_CONFLICT and not review["conflict_notes"]:
@@ -235,9 +275,6 @@ def _validate_review(review: Record, systems_by_id: Mapping[str, Record], use_ca
     # Regola 1: un'esperienza dichiarata non può avere criteri verificati.
     if review["evidence_type"] == "Dichiarata" and any(review[c] != "NV" for c in CRITERIA):
         errors.append(f"{rid}: recensione dichiarata con criteri verificati")
-    minutes = review["time_spent_minutes"]
-    if minutes is not None and (not isinstance(minutes, int) or minutes < 0):
-        errors.append(f"{rid}: tempo di utilizzo non valido {minutes!r}")
     expected_pub = "Pubblicata" if review["workflow_status"] == PUBLISHED_STATUS else "Non pubblicata"
     if review["publication_status"] != expected_pub:
         errors.append(f"{rid}: stato di pubblicazione incoerente con lo stato editoriale")
@@ -265,6 +302,8 @@ def validate_dataset(
         missing = [f for f in REQUIRED_SYSTEM_FIELDS if f not in system]
         if missing:
             errors.append(f"{system.get('system_id', '?')}: campi mancanti {missing}")
+        elif system["system_type"] not in SYSTEM_TYPES:
+            errors.append(f"{system['system_id']}: tipologia non ammessa {system['system_type']!r}")
     review_ids = [r.get("review_id") for r in reviews]
     if len(set(review_ids)) != len(review_ids):
         errors.append("Identificativi delle recensioni non univoci")
@@ -391,8 +430,6 @@ def calculate_kpis(systems: list[Record], reviews: list[Record]) -> dict[str, An
         "published": len(published),
         "with_verified_criterion": sum(1 for r in reviews if has_verified_criterion(r)),
         "published_with_verified_criterion": sum(1 for r in published if has_verified_criterion(r)),
-        "median_time_minutes": safe_median(r.get("time_spent_minutes") for r in reviews),
-        "time_available": sum(1 for r in reviews if r.get("time_spent_minutes") is not None),
     }
 
 
@@ -455,7 +492,7 @@ def find_perception_gaps(reviews: Iterable[Record]) -> list[Record]:
     return [
         r for r in reviews
         if any(r.get(c) == "ER" for c in CRITERIA)
-        and (r.get("final_judgment") == "Positivo" or (r.get("perceived_reliability") or 0) >= 4)
+        and (r.get("final_judgment") == POSITIVE_JUDGMENT or (r.get("perceived_reliability") or 0) >= 4)
     ]
 
 
@@ -639,7 +676,7 @@ def build_public_summary(system: Record, reviews: Iterable[Record], use_case: Re
         "sectors": _unique_in_order(r["sector"] for r in published),
         "ratings": ratings,
         "verification": verification,
-        "strengths": _unique_in_order(r["strengths"] for r in published),
+        "comments": _unique_in_order(r["comment"] for r in published),
         "documented_issues": documented_issues,
         "declared_issues": declared_issues,
         "recommended_checks": recommended,
@@ -871,10 +908,9 @@ def reviews_per_month(reviews: Iterable[Record]) -> list[Record]:
 SUBMISSION_EVIDENCE_TYPES: tuple[str, ...] = ("Dichiarata", "Documentata")
 SUBMISSION_PENDING_SCOPE = "Validazione non ancora conclusa: perimetro da definire al termine della revisione."
 MAX_TEXT_LENGTH = 600
+MAX_NOTE_LENGTH = 200
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _PHONE_RE = re.compile(r"(?:\+?\d[\s.-]?){9,}")
-_SUBMISSION_TEXT_FIELDS = ("observed_issues", "corrections_required", "strengths", "weaknesses",
-                           "improvement_suggestions", "user_warnings", "conflict_notes")
 
 
 def contains_personal_data(text: str) -> bool:
@@ -882,78 +918,103 @@ def contains_personal_data(text: str) -> bool:
     return bool(_EMAIL_RE.search(text or "") or _PHONE_RE.search(text or ""))
 
 
-def validate_submission(values: Mapping[str, Any], today: date) -> list[str]:
-    """Controlli automatici di una recensione inserita: simulano il controllo preliminare."""
+def _submission_texts(values: Mapping[str, Any]) -> list[tuple[str, str, int]]:
+    """Testi liberi della scheda con l'etichetta da mostrare e la lunghezza massima."""
+    notes = values.get("rating_notes") or {}
+    return [
+        ("C3 Settore", values.get("sector") or "", MAX_NOTE_LENGTH),
+        ("B1 Altro", values.get("usage_domain_other") or "", MAX_NOTE_LENGTH),
+        *[(f"{RATING_CODES[f]} Nota", notes.get(f) or "", MAX_NOTE_LENGTH) for f in RATING_FIELDS],
+        ("E1 Commento", values.get("comment") or "", MAX_TEXT_LENGTH),
+        ("E2 Riutilizzo", values.get("reuse_intent") or "", MAX_TEXT_LENGTH),
+        ("F2 Avvertenze", values.get("user_warnings") or "", MAX_TEXT_LENGTH),
+        ("Conflitto di interesse", values.get("conflict_notes") or "", MAX_NOTE_LENGTH),
+    ]
+
+
+def validate_submission(values: Mapping[str, Any]) -> list[str]:
+    """Controlli automatici sulla scheda inserita (simulano il controllo preliminare).
+
+    Seguono le domande obbligatorie della «Scheda di recensione (CL)»: A1, A3, B1, B2, B3, C1, C2, F1.
+    """
     errors: list[str] = []
     if not values.get("system_id"):
-        errors.append("Scegli il sistema IA che hai usato.")
-    if values.get("final_judgment") not in FINAL_JUDGMENTS:
-        errors.append("Indica il tuo giudizio complessivo.")
+        errors.append("A1 · Indica il sistema di IA: senza identificazione la recensione non può essere pubblicata.")
+    if values.get("usage_domain") not in USAGE_DOMAINS:
+        errors.append("B1 · Indica l'ambito di utilizzo.")
+    elif values["usage_domain"] == OTHER and not (values.get("usage_domain_other") or "").strip():
+        errors.append("B1 · Hai scelto «Altro»: specifica l'ambito.")
+    functions = values.get("main_functions") or []
+    if not functions or any(f not in MAIN_FUNCTIONS for f in functions):
+        errors.append("B2 · Indica almeno una funzione principale.")
+    if values.get("frequency_of_use") not in FREQUENCIES:
+        errors.append("B3 · Indica la frequenza d'uso.")
+    if values.get("user_type") not in USER_TYPES:
+        errors.append("C1 · Indica la tipologia di utente.")
+    if values.get("ai_familiarity") not in LEVELS:
+        errors.append("C2 · Indica la familiarità con l'IA.")
     if all(values.get(f) is None for f in RATING_FIELDS):
-        errors.append("Dai almeno una valutazione con le stelle.")
+        errors.append("D · Dai almeno una valutazione da 1 a 5.")
+    if values.get("final_judgment") not in FINAL_JUDGMENTS:
+        errors.append("F1 · Indica il giudizio complessivo.")
     if values.get("evidence_type") not in SUBMISSION_EVIDENCE_TYPES:
         errors.append("Indica se alleghi o no l'output del sistema.")
-    observed = values.get("observation_date")
-    if not isinstance(observed, date) or observed > today:
-        errors.append("La data di utilizzo non può essere nel futuro.")
     if values.get("conflict_of_interest") not in CONFLICT_TYPES:
         errors.append("Indica se hai rapporti con il fornitore.")
     elif values["conflict_of_interest"] != NO_CONFLICT and not (values.get("conflict_notes") or "").strip():
         errors.append("Descrivi brevemente il rapporto con il fornitore.")
-    for field in _SUBMISSION_TEXT_FIELDS:
-        text = values.get(field) or ""
-        if len(text) > MAX_TEXT_LENGTH:
-            errors.append(f"Il testo «{field}» supera {MAX_TEXT_LENGTH} caratteri.")
-        if contains_personal_data(text):
-            errors.append("Rimuovi email o numeri di telefono: le recensioni non devono contenere dati personali.")
-            break
+    for label, text, limit in _submission_texts(values):
+        if len(text) > limit:
+            errors.append(f"{label} · Il testo supera {limit} caratteri.")
+    if any(contains_personal_data(text) for _, text, _ in _submission_texts(values)):
+        errors.append("Rimuovi email o numeri di telefono: le recensioni non devono contenere dati personali.")
     if not values.get("no_personal_data"):
         errors.append("Conferma che la recensione non contiene dati personali o riservati.")
     return errors
 
 
-def _lines(text: str | None) -> list[str]:
-    return [line.strip(" -•\t") for line in (text or "").splitlines() if line.strip(" -•\t")]
-
-
 def build_submission(values: Mapping[str, Any], system: Record, review_id: str, today: date,
                      check_names: Iterable[str]) -> Record:
-    """Costruisce il record di una recensione inserita da un utente (stato «Inviata»).
+    """Costruisce il record di una scheda inserita da un utente (stato «Inviata»).
 
-    Solleva ``ValueError`` se i valori non superano ``validate_submission``.
+    La data di osservazione è la data di invio. Solleva ``ValueError`` se i valori
+    non superano ``validate_submission``.
     """
-    problems = validate_submission(values, today)
+    problems = validate_submission(values)
     if problems:
         raise ValueError("; ".join(problems))
-    record: Record = {
+    notes = {f: n.strip() for f, n in (values.get("rating_notes") or {}).items() if n and n.strip()}
+    other = (values.get("usage_domain_other") or "").strip() if values["usage_domain"] == OTHER else ""
+    return {
         "review_id": review_id,
         "system_id": system["system_id"],
         "system_version": system["version"],
         "synthetic_user_id": "UTENTE-DEMO",
-        "observation_date": values["observation_date"].isoformat(),
+        "observation_date": today.isoformat(),
         "use_case_id": values.get("use_case_id", "UC-01"),
-        "sector": values.get("sector") or "Non indicato",
-        "ai_familiarity": values.get("ai_familiarity", "Media"),
-        "domain_expertise": values.get("domain_expertise", "Media"),
-        "frequency_of_use": values.get("frequency_of_use") or "Non indicata",
-        "access_mode": values.get("access_mode") or "Non indicata",
+        "usage_domain": values["usage_domain"],
+        "usage_domain_other": other,
+        "main_functions": list(values["main_functions"]),
+        "sector": (values.get("sector") or "").strip() or "Non indicato",
+        "ai_familiarity": values["ai_familiarity"],
+        "user_type": values["user_type"],
+        "frequency_of_use": values["frequency_of_use"],
         "conflict_of_interest": values["conflict_of_interest"],
         "conflict_notes": (values.get("conflict_notes") or "").strip()
         if values["conflict_of_interest"] != NO_CONFLICT else "",
         **{f: values.get(f) for f in RATING_FIELDS},
+        "rating_notes": notes,
         "evidence_type": values["evidence_type"],
         **{c: "NV" for c in CRITERIA},
-        "observed_issues": _lines(values.get("observed_issues")),
+        "observed_issues": [],
         "issue_severity": None,
-        "checks_performed": list(values.get("checks_performed") or []),
-        "corrections_required": _lines(values.get("corrections_required")),
-        "time_spent_minutes": values.get("time_spent_minutes"),
+        "checks_performed": [],
+        "corrections_required": [],
         "verification_notes": "Recensione inserita durante la demo: in attesa del controllo preliminare.",
-        "strengths": (values.get("strengths") or "").strip() or "Non indicati.",
-        "weaknesses": (values.get("weaknesses") or "").strip() or "Non indicati.",
-        "improvement_suggestions": (values.get("improvement_suggestions") or "").strip() or "Non indicati.",
+        "comment": (values.get("comment") or "").strip(),
+        "reuse_intent": (values.get("reuse_intent") or "").strip(),
         "final_judgment": values["final_judgment"],
-        "user_warnings": (values.get("user_warnings") or "").strip() or "Non indicate.",
+        "user_warnings": (values.get("user_warnings") or "").strip(),
         "workflow_status": "Inviata",
         "publication_status": "Non pubblicata",
         "validation_scope": SUBMISSION_PENDING_SCOPE,
@@ -963,4 +1024,3 @@ def build_submission(values: Mapping[str, Any], system: Record, review_id: str, 
         "reviewer_notes": "NOTA INTERNA: recensione inserita durante la demo, visibile solo in questa sessione.",
         "submitted_in_session": True,
     }
-    return record

@@ -47,7 +47,7 @@ class DatasetTests(unittest.TestCase):
     def test_provider_information_is_declared(self) -> None:
         for s in self.systems:
             self.assertIn("ai_act_category_declared", s)
-            self.assertIn("Bugiardino", s["bugiardino_status"])
+            self.assertIn(s["system_type"], logic.SYSTEM_TYPES)
 
     def test_counts(self) -> None:
         self.assertEqual(len(core_systems()), 3)
@@ -77,8 +77,23 @@ class DatasetTests(unittest.TestCase):
     def test_familiarity_distribution(self) -> None:
         self.assertEqual(Counter(r["ai_familiarity"] for r in self.reviews), {"Bassa": 4, "Media": 4, "Alta": 4})
 
-    def test_familiarity_distinct_from_domain_expertise(self) -> None:
-        self.assertTrue(any(r["ai_familiarity"] != r["domain_expertise"] for r in self.reviews))
+    def test_familiarity_distinct_from_user_type(self) -> None:
+        # C1 (tipologia di utente) e C2 (familiarità con l'IA) sono rilevate separatamente.
+        levels = dict(zip(logic.USER_TYPES, logic.LEVELS))
+        self.assertTrue(any(r["ai_familiarity"] != levels[r["user_type"]] for r in self.reviews))
+
+    def test_form_vocabularies(self) -> None:
+        for r in sd.load_reviews():
+            self.assertIn(r["usage_domain"], logic.USAGE_DOMAINS)
+            self.assertTrue(set(r["main_functions"]) <= set(logic.MAIN_FUNCTIONS))
+            self.assertIn(r["frequency_of_use"], logic.FREQUENCIES)
+            self.assertIn(r["user_type"], logic.USER_TYPES)
+            self.assertIn(r["final_judgment"], logic.FINAL_JUDGMENTS)
+            self.assertEqual(len([f for f in logic.RATING_FIELDS if f in r]), 6)
+        broken = copy.deepcopy(self.reviews)
+        broken[0]["usage_domain"] = "Altro"
+        broken[0]["usage_domain_other"] = ""
+        self.assertTrue(any("Altro" in e for e in logic.validate_dataset(self.systems, broken)))
 
     def test_status_distribution(self) -> None:
         self.assertEqual(
@@ -234,15 +249,14 @@ class IndicatorTests(unittest.TestCase):
         # Valori disponibili: 2,3,3,3,3,4,4,4,4,5 -> mediana 3,5 (i mancanti non valgono zero).
         self.assertEqual(completeness["median"], 3.5)
 
-    def test_median_time_ignores_missing(self) -> None:
-        kpis = logic.calculate_kpis(self.systems, self.reviews)
-        self.assertEqual(kpis["time_available"], 11)
-        self.assertEqual(kpis["median_time_minutes"], 20)
+    def test_new_form_ratings(self) -> None:
+        summary = logic.summarize_subjective_ratings(self.reviews)
+        self.assertEqual(summary["errors_hallucinations"]["n_rated"], 12)
+        self.assertEqual(summary["human_review_need"]["median"], 3)
 
     def test_empty_subset(self) -> None:
         kpis = logic.calculate_kpis(self.systems, [])
         self.assertEqual(kpis["reviews"], 0)
-        self.assertIsNone(kpis["median_time_minutes"])
         ratings = logic.summarize_subjective_ratings([])
         self.assertIsNone(ratings["clarity"]["median"])
         verification = logic.summarize_verification_results([])
@@ -332,7 +346,7 @@ class PublicSummaryTests(unittest.TestCase):
         # La pubblicazione non dipende dal giudizio: tra le pubblicate ci sono errori e giudizi non positivi.
         published = logic.get_published_reviews(self.reviews)
         self.assertTrue(any(logic.find_perception_gaps(published)))
-        self.assertTrue(any(r["final_judgment"] != "Positivo" for r in published))
+        self.assertTrue(any(r["final_judgment"] != logic.POSITIVE_JUDGMENT for r in published))
 
     def test_no_internal_notes_in_summary(self) -> None:
         serialized = json.dumps([self._summary(s) for s in self.systems], ensure_ascii=False)
@@ -452,8 +466,6 @@ class ExtendedDatasetTests(unittest.TestCase):
     def test_reference_kpis(self) -> None:
         kpis = logic.calculate_kpis(self.systems, self.reviews)
         self.assertEqual((kpis["approved"], kpis["published"], kpis["published_with_verified_criterion"]), (35, 30, 22))
-        self.assertEqual(kpis["median_time_minutes"], 22)
-        self.assertEqual(kpis["time_available"], 45)
 
     def test_status_distribution(self) -> None:
         self.assertEqual(Counter(r["workflow_status"] for r in self.reviews),
@@ -503,19 +515,22 @@ class ExtendedDatasetTests(unittest.TestCase):
 
 
 class SubmissionTests(unittest.TestCase):
+    """Scheda inserita dall'utente secondo la «Scheda di recensione (CL)»."""
+
     TODAY = date(2026, 12, 7)
 
     def setUp(self) -> None:
         self.system = sd.load_systems()[0]
         self.values = {
-            "system_id": "SYS-01", "observation_date": date(2026, 12, 1), "sector": "Impresa",
-            "ai_familiarity": "Media", "domain_expertise": "Alta", "frequency_of_use": "Occasionale",
-            "access_mode": "Interfaccia web", "conflict_of_interest": logic.NO_CONFLICT, "conflict_notes": "",
-            "perceived_reliability": 4, "perceived_completeness": None, "clarity": 5, "perceived_usefulness": 4,
-            "evidence_type": "Dichiarata", "observed_issues": "Scadenza sbagliata\n- Partner corretti",
-            "corrections_required": "", "time_spent_minutes": 20, "strengths": "Veloce", "weaknesses": "",
-            "improvement_suggestions": "", "final_judgment": "Positivo con riserve", "user_warnings": "",
-            "checks_performed": ["Confronto della scadenza con la rettifica"], "no_personal_data": True,
+            "system_id": "SYS-01", "usage_domain": "Ricerca", "usage_domain_other": "",
+            "main_functions": ["Analisi", "Sintesi"], "frequency_of_use": "Regolare",
+            "user_type": "Intermedio", "ai_familiarity": "Media", "sector": "Ufficio ricerca",
+            "perceived_reliability": 4, "perceived_completeness": None, "clarity": 5,
+            "errors_hallucinations": 3, "perceived_usefulness": 4, "human_review_need": 2,
+            "rating_notes": {"errors_hallucinations": "Scadenza sbagliata", "clarity": "  "},
+            "comment": "Veloce", "reuse_intent": "Sì, come bozza", "final_judgment": "Utilizzabile con cautela",
+            "user_warnings": "", "evidence_type": "Dichiarata", "conflict_of_interest": logic.NO_CONFLICT,
+            "conflict_notes": "", "no_personal_data": True,
         }
 
     def _build(self, **changes):
@@ -525,11 +540,9 @@ class SubmissionTests(unittest.TestCase):
     def test_valid_submission_passes_dataset_rules(self) -> None:
         record = self._build()
         self.assertEqual(record["workflow_status"], "Inviata")
-        self.assertEqual(record["observed_issues"], ["Scadenza sbagliata", "Partner corretti"])
-        self.assertEqual(logic.validate_dataset(self.systems_list(), [record]), [])
-
-    def systems_list(self) -> list:
-        return sd.load_systems()
+        self.assertEqual(record["observation_date"], "2026-12-07")
+        self.assertEqual(record["rating_notes"], {"errors_hallucinations": "Scadenza sbagliata"})
+        self.assertEqual(logic.validate_dataset(sd.load_systems(), [record]), [])
 
     def test_criteria_always_left_to_reviewers(self) -> None:
         record = self._build(evidence_type="Documentata")
@@ -537,28 +550,31 @@ class SubmissionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             logic.build_public_review_view(record)
 
-    def test_required_fields(self) -> None:
-        errors = logic.validate_submission({**self.values, "final_judgment": None, "perceived_reliability": None,
-                                            "clarity": None, "perceived_usefulness": None,
-                                            "no_personal_data": False}, self.TODAY)
-        self.assertEqual(len(errors), 3)
+    def test_required_questions(self) -> None:
+        empty = {**self.values, "usage_domain": None, "main_functions": [], "frequency_of_use": None,
+                 "user_type": None, "ai_familiarity": None, "final_judgment": None}
+        codes = {e.split(" ")[0] for e in logic.validate_submission(empty)}
+        self.assertEqual(codes, {"B1", "B2", "B3", "C1", "C2", "F1"})
         with self.assertRaises(ValueError):
             self._build(final_judgment=None)
 
-    def test_future_date_rejected(self) -> None:
-        errors = logic.validate_submission({**self.values, "observation_date": date(2027, 1, 1)}, self.TODAY)
-        self.assertTrue(any("futuro" in e for e in errors))
+    def test_other_domain_requires_text(self) -> None:
+        errors = logic.validate_submission({**self.values, "usage_domain": "Altro"})
+        self.assertTrue(any("Altro" in e for e in errors))
+        record = self._build(usage_domain="Altro", usage_domain_other="Cooperazione")
+        self.assertEqual(record["usage_domain_other"], "Cooperazione")
 
     def test_conflict_requires_description(self) -> None:
-        errors = logic.validate_submission({**self.values, "conflict_of_interest": "Incentivo per la recensione"},
-                                           self.TODAY)
+        errors = logic.validate_submission({**self.values, "conflict_of_interest": "Incentivo per la recensione"})
         self.assertTrue(any("rapporto" in e for e in errors))
 
     def test_personal_data_detected(self) -> None:
         self.assertTrue(logic.contains_personal_data("scrivimi a mario.rossi@example.com"))
         self.assertTrue(logic.contains_personal_data("chiama il 333 123 4567"))
         self.assertFalse(logic.contains_personal_data("scadenza del 15 luglio 2030"))
-        errors = logic.validate_submission({**self.values, "strengths": "contatto: a@b.it"}, self.TODAY)
+        errors = logic.validate_submission({**self.values, "comment": "contatto: a@b.it"})
+        self.assertTrue(any("dati personali" in e for e in errors))
+        errors = logic.validate_submission({**self.values, "rating_notes": {"clarity": "tel. 333 123 4567"}})
         self.assertTrue(any("dati personali" in e for e in errors))
 
 
