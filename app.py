@@ -59,6 +59,7 @@ def load_data() -> dict[str, Any]:
     use_case = sd.load_use_case()
     protocols = sd.load_protocols()
     experiments = sd.load_experiments()
+    contestations = sd.load_contestations()
     return {
         "systems": systems,
         "reviews": reviews,
@@ -68,7 +69,9 @@ def load_data() -> dict[str, Any]:
         "reference_table": sd.load_reference_table(),
         "protocols": protocols,
         "experiments": experiments,
-        "errors": logic.validate_dataset(systems, reviews, [use_case], protocols, experiments),
+        "contestations": contestations,
+        "errors": logic.validate_dataset(systems, reviews, [use_case], protocols, experiments)
+        + logic.validate_contestations(contestations, systems, reviews),
     }
 
 
@@ -90,10 +93,14 @@ def system_label(system_id: str) -> str:
     return f"{system['name']} {system['version']}"
 
 
-def system_trust_score(system_id: str) -> dict[str, Any]:
+def system_lab_profile(system_id: str) -> dict[str, Any]:
     data = load_data()
-    return logic.compute_trust_score(logic.get_concluded_experiments(data["experiments"], system_id),
-                                     data["protocols"])
+    return logic.lab_profile(logic.get_concluded_experiments(data["experiments"], system_id), data["protocols"])
+
+
+def option_label(value: str) -> str:
+    """Voce di un vocabolario della scheda; le voci proposte e non ancora validate sono segnalate."""
+    return f"{value} (proposta)" if value in logic.PROPOSED_OPTIONS else value
 
 
 def stars(value: int | None) -> str:
@@ -120,8 +127,12 @@ def comments_markdown(review: dict[str, Any]) -> str:
     lines = [f"💬 **E1.** {review['comment'] or 'Nessun commento.'}"]
     if review.get("reuse_intent"):
         lines.append(f"🔁 **E2.** {review['reuse_intent']}")
+    if review.get("improvement_suggestions"):
+        lines.append(f"🛠️ **E3.** {review['improvement_suggestions']}")
     if review.get("user_warnings"):
         lines.append(f"⚠️ **F2.** {review['user_warnings']}")
+    if review.get("similar_service"):
+        lines.append(f"🔀 **F3.** {review['similar_service']} *(indicazione dell'utente, non di AI-TRUST)*")
     return "  \n".join(lines)
 
 
@@ -211,7 +222,7 @@ def chart_counts(counts: dict[str, int], label: str, colors: list[str], height: 
 
 
 def chart_perception_vs_evidence(reviews: list[dict[str, Any]]) -> alt.LayerChart | None:
-    """Bolle: affidabilità percepita (stelle) contro errori trovati dalla redazione."""
+    """Bolle: affidabilità percepita (stelle) contro errori trovati dai revisori."""
     points = logic.perception_evidence_points(reviews)
     if not points:
         return None
@@ -238,20 +249,17 @@ def chart_perception_vs_evidence(reviews: list[dict[str, Any]]) -> alt.LayerChar
     return (zone + zone_label + bubbles + counts).properties(height=340)
 
 
-def chart_trust(result: dict[str, Any]) -> alt.LayerChart:
-    """Quote di verifiche superate con intervallo di incertezza, e Trust Score se calcolabile."""
+def chart_lab(result: dict[str, Any]) -> alt.LayerChart:
+    """Quote di verifiche superate per dimensione, con intervallo di incertezza (nessun punteggio unico)."""
     rows = []
     for key, d in result["dimensions"].items():
         if d["share"] is not None:
             rows.append({"Voce": d["label"], "Valore": 100 * d["share"], "Min": 100 * d["interval"][0],
                          "Max": 100 * d["interval"][1], "Dettaglio": f"{d['passed']} superate su {d['checks']}",
-                         "Tipo": "Dimensione"})
-    if result["status"] == "Calcolato":
-        rows.append({"Voce": "Trust Score (combinato)", "Valore": result["value"], "Min": result["low"],
-                     "Max": result["high"], "Dettaglio": "60% accuratezza + 40% robustezza", "Tipo": "Trust Score"})
+                         "Tipo": "Dimensione" if d["sufficient"] else "Dati insufficienti"})
     frame = pd.DataFrame(rows)
     base = alt.Chart(frame).encode(y=alt.Y("Voce:N", title=None, sort=list(frame["Voce"]), axis=alt.Axis(labelLimit=320)))
-    color = alt.Color("Tipo:N", scale=alt.Scale(domain=["Dimensione", "Trust Score"], range=[TEAL, NAVY]),
+    color = alt.Color("Tipo:N", scale=alt.Scale(domain=["Dimensione", "Dati insufficienti"], range=[TEAL, GREY]),
                       legend=None)
     tooltip = ["Voce", alt.Tooltip("Valore:Q", format=".0f", title="Valore (%)"),
                alt.Tooltip("Min:Q", format=".0f", title="Minimo plausibile"),
@@ -336,7 +344,7 @@ def _render_quiz() -> None:
     reviews = logic.index_by_id(load_data()["reviews"], "review_id")
     st.markdown("### 🎯 Mettiti alla prova: ti fideresti?")
     st.markdown("Leggi come alcuni utenti hanno valutato un sistema. Secondo te, **controllando la risposta**, "
-                "la redazione ha trovato errori?")
+                "i revisori hanno trovato errori?")
     score = 0
     answered = 0
     cols = st.columns(2)
@@ -348,7 +356,7 @@ def _render_quiz() -> None:
             st.markdown(f"Affidabilità percepita: **{stars(review['perceived_reliability'])}**  \n"
                         f"Giudizio: *{review['final_judgment']}*  \n"
                         f"«{review['comment']}»")
-            guess = st.radio("La redazione ha trovato errori?", ["Sì", "No"], index=None, horizontal=True,
+            guess = st.radio("I revisori hanno trovato errori?", ["Sì", "No"], index=None, horizontal=True,
                              key=f"quiz_{rid}")
             if guess is not None:
                 answered += 1
@@ -367,7 +375,7 @@ def render_home() -> None:
     pages = build_pages()
     st.title("AI-TRUST")
     st.subheader("Recensioni di sistemi di IA di cui potersi fidare")
-    st.caption("ENIA – Dipartimento DS&AI · Proof of Concept v1.4")
+    st.caption("ENIA – Dipartimento DS&AI · Proof of Concept v1.5")
     st.markdown(
         "Chi usa un sistema di intelligenza artificiale per lavoro racconta com'è andata. AI-TRUST **raccoglie** "
         "queste esperienze, **controlla** come sono state scritte e, quando possibile, **verifica** se il sistema "
@@ -377,29 +385,27 @@ def render_home() -> None:
     cards = [
         ("💬 Le opinioni", "Come si è trovato l'utente: stelle, giudizio, punti di forza. Sono preziose, ma "
                           "soggettive."),
-        ("🔍 Le verifiche", "La redazione confronta la risposta del sistema con la soluzione corretta di un caso "
+        ("🔍 Le verifiche", "I revisori confrontano la risposta del sistema con la soluzione corretta di un caso "
                            "di prova. Qui si trovano gli errori."),
         ("🧪 Le prove di laboratorio", "Lo stesso compito ripetuto molte volte, anche con tentativi di ingannare il "
-                                      "sistema. Da qui nasce il Trust Score."),
+                                      "sistema. Risultati per dimensione, senza un voto unico."),
     ]
     for col, (title, text) in zip(cols, cards):
         with col.container(border=True, height=150):
             st.markdown(f"**{title}**")
             st.markdown(text)
     st.markdown("Le tre cose restano **sempre separate**: un sistema simpatico non è per forza un sistema "
-                "affidabile. AI-TRUST **non certifica** i sistemi e **non fa classifiche**.")
-
-    st.divider()
-    _render_quiz()
-    st.divider()
+                "affidabile. AI-TRUST **certifica il processo di recensione, non il sistema**, e **non fa "
+                "classifiche**.")
 
     kpis = logic.calculate_kpis(data["systems"], data["reviews"])
     cols = st.columns(4)
     cols[0].metric("Sistemi IA (fittizi)", kpis["systems"], border=True)
     cols[1].metric("Recensioni ricevute", kpis["reviews"], border=True)
-    cols[2].metric("Recensioni pubblicate", kpis["published"], border=True)
+    cols[2].metric("Recensioni certificate", kpis["published"], border=True,
+                   help="Pubblicate dopo la revisione metodologica: si certifica il processo, non il sistema.")
     cols[3].metric("Pubblicate con verifica", kpis["published_with_verified_criterion"], border=True,
-                   help="Recensioni pubblicate in cui la redazione ha controllato almeno una risposta del sistema.")
+                   help="Recensioni pubblicate in cui i revisori hanno controllato almeno una risposta del sistema.")
 
     st.markdown("### Da dove iniziare")
     cols = st.columns(3)
@@ -410,8 +416,15 @@ def render_home() -> None:
         st.markdown("**Hai usato un sistema di IA?**")
         st.page_link(pages["submit"], label="Lascia una recensione", icon="✍️")
     with cols[2].container(border=True):
-        st.markdown("**Vuoi capire il metodo?**")
-        st.page_link(pages["method"], label="Come funziona", icon="📘")
+        st.markdown("**Cerchi un'esperienza precisa?**")
+        st.page_link(pages["search"], label="Cerca nelle recensioni", icon="🔍")
+
+    st.divider()
+    tabs = st.tabs(["🎯 Mettiti alla prova", "🧭 Come funziona", "🧩 Esempio di verifica", "📖 Glossario",
+                    "📏 Regole e limiti"])
+    with tabs[0]:
+        _render_quiz()
+    _render_method_tabs(tabs[1:])
 
 
 # ---------------------------------------------------------------------------
@@ -427,8 +440,8 @@ def _explain_verifications() -> None:
                          "e un progetto candidato a cui manca un documento.")
         cols[1].markdown("**2. Tre domande con una risposta giusta.**  \n" + "  \n".join(
             f"{logic.CRITERION_SHORT[c]}: {logic.CRITERION_QUESTIONS[c]}" for c in logic.CRITERIA))
-        cols[2].markdown("**3. La redazione controlla.** Se l'utente allega la risposta del sistema, la redazione la "
-                         "confronta con la soluzione. Senza allegati, la domanda resta *non controllabile*.")
+        cols[2].markdown("**3. I revisori controllano.** Se l'utente allega un estratto della risposta, i revisori lo "
+                         "confrontano con la soluzione. Senza evidenze, la domanda resta *non controllabile*.")
         st.caption("✅ risposta corretta · ❌ errore trovato · ➖ non controllabile (che non vuol dire «corretta»!). "
                    "Ogni barra conta le recensioni pubblicate.")
 
@@ -436,10 +449,10 @@ def _explain_verifications() -> None:
 def _render_overview_tab(summary: dict[str, Any], system: dict[str, Any]) -> None:
     verification = summary["verification"]
     cols = st.columns(4)
-    cols[0].metric("Recensioni pubblicate", summary["n_published"], border=True)
-    cols[1].metric("Con verifica della redazione", summary["n_with_verified_evidence"], border=True)
+    cols[0].metric("Recensioni certificate", summary["n_published"], border=True)
+    cols[1].metric("Con verifica dei revisori", summary["n_with_verified_evidence"], border=True)
     cols[2].metric("Errori trovati / controlli", logic.format_ratio(verification["errors"], verification["checks"]),
-                   border=True, help="Quante risposte sbagliate ha trovato la redazione sul totale dei controlli fatti.")
+                   border=True, help="Quante risposte sbagliate hanno trovato i revisori sul totale dei controlli fatti.")
     cols[3].metric("Con conflitto di interesse", summary["n_with_conflicts"], border=True,
                    help="Recensori che hanno dichiarato rapporti con il fornitore.")
     with st.container(border=True):
@@ -452,11 +465,20 @@ def _render_overview_tab(summary: dict[str, Any], system: dict[str, Any]) -> Non
     st.page_link(build_pages()["submit"], label=f"Hai usato {system['name']}? Lascia la tua recensione", icon="✍️")
 
 
-def _render_public_experience(review: dict[str, Any]) -> None:
+def _render_public_experience(review: dict[str, Any], show_system: bool = False) -> None:
     view = logic.build_public_review_view(review)
     title = (f"{stars(view['perceived_reliability'])} · {view['final_judgment']} · {domain_label(view)} · "
              f"{logic.EVIDENCE_PLAIN[view['evidence_type']]}")
+    if show_system:
+        title = f"{system_label(review['system_id'])} · {title}"
+    contested = logic.contestations_for(load_data()["contestations"], review_id=view["review_id"])
+    if contested:
+        title += " · ⚖️"
     with st.expander(title):
+        for c in contested:
+            decision = f"  \n**Decisione dei revisori:** {c['decision_note']}" if c["decision_note"] else ""
+            st.info(f"⚖️ **Replica del fornitore** ({c['date']} · {c['outcome'].lower()}): "
+                    f"{c['provider_request']}{decision}")
         if view["conflict_of_interest"] != logic.NO_CONFLICT:
             st.warning(f"Conflitto di interesse dichiarato: {view['conflict_of_interest']}. {view['conflict_notes']}")
         left, right = st.columns(2)
@@ -465,10 +487,10 @@ def _render_public_experience(review: dict[str, Any]) -> None:
             st.markdown(ratings_markdown(view))
             st.markdown(comments_markdown(view))
         with right:
-            st.markdown("**La verifica della redazione**")
+            st.markdown("**La verifica dei revisori**")
             st.markdown(outcome_chips(view))
             if view["notice"]:
-                st.caption("Solo racconto: nessuna risposta del sistema da controllare.")
+                st.caption("Esperienza dichiarata: nessuna evidenza da controllare.")
             bullet_list(view["observed_issues"], "Nessun problema segnalato.")
         st.caption(f"{view['review_id']} · uso del {view['observation_date']} · familiarità con l'IA "
                    f"{view['ai_familiarity'].lower()}")
@@ -477,7 +499,7 @@ def _render_public_experience(review: dict[str, Any]) -> None:
 def render_public_catalog() -> None:
     data = load_data()
     st.title("🔎 Esplora i sistemi")
-    st.markdown("Scegli un sistema per leggere che cosa dicono gli utenti e che cosa ha verificato la redazione. "
+    st.markdown("Scegli un sistema per leggere che cosa dicono gli utenti e che cosa hanno verificato i revisori. "
                 "Sono mostrate solo le recensioni **pubblicate**; i sistemi sono in ordine alfabetico, **senza "
                 "classifiche**.")
     system = pick_system("catalog_system")
@@ -487,7 +509,7 @@ def render_public_catalog() -> None:
 
     st.markdown(f"## {system['name']} {system['version']}")
     st.caption(f"{system['system_type']} · {system['description']}")
-    tabs = st.tabs(["📌 In breve", "💬 Cosa dicono gli utenti", "🔍 Cosa ha verificato la redazione",
+    tabs = st.tabs(["📌 In breve", "💬 Cosa dicono gli utenti", "🔍 Cosa hanno verificato i revisori",
                     f"📝 Le recensioni ({len(system_reviews)})", "🗂️ Scheda del sistema"])
     with tabs[0]:
         _render_overview_tab(summary, system)
@@ -504,7 +526,7 @@ def render_public_catalog() -> None:
     with tabs[2]:
         _explain_verifications()
         show_chart(chart_verifications(summary["verification"]))
-        st.markdown("**Errori trovati dalla redazione**")
+        st.markdown("**Errori trovati dai revisori**")
         bullet_list(summary["documented_issues"], "Nessun errore trovato nei controlli effettuati "
                                                   "(non significa che il sistema non sbagli mai).")
         if summary["declared_issues"]:
@@ -536,13 +558,23 @@ def _render_system_card(system: dict[str, Any]) -> None:
         bullet_list([f"Classificazione AI Act: {system['ai_act_category_declared']}",
                      *[f"Metrica dichiarata: {m}" for m in system["declared_metrics"]],
                      *[f"Limite noto: {m}" for m in system["known_limitations"]]])
-    result = system_trust_score(system["system_id"])
+    st.caption(f"Certificazioni esterne: {system['external_certifications']}")
+    result = system_lab_profile(system["system_id"])
     with st.container(border=True):
-        score = (f"**{result['value']} / 100** (tra {result['low']} e {result['high']})"
-                 if result["status"] == "Calcolato" else "**non ancora calcolabile**")
-        st.markdown(f"🧪 Trust Score sperimentale: {score}. Si basa solo sulle prove di laboratorio, non sulle "
-                    "recensioni.")
+        st.markdown("🧪 **Prove di laboratorio** (solo laboratorio, non recensioni; nessun voto unico)")
+        st.markdown("  \n".join(
+            f"{d['label']}: **{logic.format_share(d['share'], d['interval'])}**"
+            + ("" if d["sufficient"] else " · *dati insufficienti*")
+            for d in result["dimensions"].values()))
         st.page_link(build_pages()["experiments"], label="Vedi le prove di laboratorio", icon="🧪")
+    contested = logic.contestations_for(load_data()["contestations"], system_id=system["system_id"])
+    with st.container(border=True):
+        st.markdown("⚖️ **Repliche e contestazioni del fornitore**")
+        if contested:
+            bullet_list([f"{c['date']} · recensione {c['review_id']} · **{c['outcome']}** – {c['provider_request']}"
+                         for c in contested])
+        else:
+            st.caption("Nessuna contestazione ricevuta.")
     st.caption("Sistema fittizio: non corrisponde ad alcun prodotto commerciale.")
 
 
@@ -568,7 +600,7 @@ def render_submit() -> None:
     st.markdown("**AI-TRUST – Scheda di recensione.** Questionario rapido per raccogliere la tua esperienza d'uso "
                 "dell'intelligenza artificiale (5–6 minuti). Le domande con * sono obbligatorie.")
     st.info("**Simulazione.** Nella PoC la recensione resta solo in questa sessione del browser: non viene salvata "
-            "né inviata a nessuno. Puoi vederla nell'area redazione, nella pagina *Recensioni ricevute*.", icon="ℹ️")
+            "né inviata a nessuno. Puoi vederla nell'area revisione, nella pagina *Recensioni ricevute*.", icon="ℹ️")
 
     st.markdown("#### Sezione A – Identificazione del sistema")
     system = pick_system("submit_system", "A1. Nome del sistema / strumento di IA *")
@@ -579,15 +611,17 @@ def render_submit() -> None:
     c3.text_input("A4. Fornitore / sviluppatore", value=system["provider"], disabled=True,
                   key=f"a4_{system['system_id']}")
     st.caption("Nella PoC versione, tipologia e fornitore sono ripresi dal catalogo. Senza identificazione del "
-               "sistema la recensione non può essere pubblicata.")
+               "sistema la recensione non può essere pubblicata. Tipologie A3 proposte, da validare: " +
+               ", ".join(t for t in logic.SYSTEM_TYPES if t in logic.PROPOSED_OPTIONS) + ".")
 
     with st.form("submission_form", clear_on_submit=False, border=True):
         st.markdown("#### Sezione B – Contesto d'uso")
         c1, c2 = st.columns([2, 1])
-        domain = c1.radio("B1. Ambito di utilizzo *", logic.USAGE_DOMAINS, index=None, horizontal=True)
+        domain = c1.radio("B1. Ambito di utilizzo *", logic.USAGE_DOMAINS, index=None, horizontal=True,
+                          format_func=option_label)
         domain_other = c2.text_input("Se «Altro», quale?", max_chars=logic.MAX_NOTE_LENGTH)
         functions = st.pills("B2. Funzione principale * (selezione multipla)", logic.MAIN_FUNCTIONS,
-                             selection_mode="multi", key="form_functions")
+                             selection_mode="multi", key="form_functions", format_func=option_label)
         frequency = st.radio("B3. Frequenza d'uso *", logic.FREQUENCIES, index=None, horizontal=True)
         st.caption("Queste informazioni aiutano a interpretare correttamente la recensione.")
 
@@ -612,20 +646,28 @@ def render_submit() -> None:
                                max_chars=logic.MAX_TEXT_LENGTH, height=90)
         reuse = c2.text_area("E2. Riutilizzeresti questo sistema in questo contesto? Perché?",
                              max_chars=logic.MAX_TEXT_LENGTH, height=90)
+        suggestions = st.text_area("E3. Suggerimenti di miglioramento (proposta)", max_chars=logic.MAX_TEXT_LENGTH,
+                                   height=70)
 
         st.markdown("#### Sezione F – Valutazione finale")
         judgment = st.radio("F1. Giudizio complessivo *", logic.FINAL_JUDGMENTS, index=None, horizontal=True)
         warnings = st.text_area("F2. Eventuali avvertenze per altri utenti", max_chars=logic.MAX_TEXT_LENGTH,
                                 height=80)
+        similar = st.text_input("F3. Un servizio simile che consiglieresti? (proposta)",
+                                max_chars=logic.MAX_NOTE_LENGTH,
+                                help="È un'indicazione dell'utente: AI-TRUST non la trasforma in classifiche.")
+        st.caption("Le voci e le domande indicate come «proposta» vengono dai commenti alla scheda e sono da "
+                   "validare con il gruppo di progetto.")
 
         with st.container(border=True):
-            st.markdown("**Trasparenza e allegati** · *domande aggiuntive della PoC, non presenti nella scheda*")
+            st.markdown("**Trasparenza ed evidenze** · *domande aggiuntive della PoC, non presenti nella scheda*")
             c1, c2 = st.columns(2)
             evidence = c1.radio(
-                "Alleghi la risposta del sistema?", logic.SUBMISSION_EVIDENCE_TYPES, horizontal=True,
+                "Alleghi un estratto della risposta del sistema?", logic.SUBMISSION_EVIDENCE_TYPES, horizontal=True,
                 format_func=lambda e: {"Dichiarata": "No, racconto la mia esperienza",
-                                       "Documentata": "Sì, allego le schermate (simulato)"}[e],
-                help="Con gli allegati la redazione può verificare le risposte sulle tre domande del caso di prova.")
+                                       "Documentata": "Sì, un estratto oscurato (simulato)"}[e],
+                help="Solo un estratto minimizzato, con i dati personali oscurati: mai la conversazione intera. "
+                     "Con l'estratto i revisori possono confrontare la risposta con le fonti.")
             conflict = c2.selectbox("Hai rapporti con il fornitore?", logic.CONFLICT_TYPES)
             conflict_notes = st.text_input("Se sì, quali?", max_chars=logic.MAX_NOTE_LENGTH)
             privacy = st.checkbox("Confermo che la recensione non contiene dati personali o informazioni riservate")
@@ -639,6 +681,7 @@ def render_submit() -> None:
         "main_functions": functions or [], "frequency_of_use": frequency, "user_type": user_type,
         "ai_familiarity": familiarity, "sector": sector, **ratings, "rating_notes": notes, "comment": comment,
         "reuse_intent": reuse, "final_judgment": judgment, "user_warnings": warnings, "evidence_type": evidence,
+        "improvement_suggestions": suggestions, "similar_service": similar,
         "conflict_of_interest": conflict, "conflict_notes": conflict_notes, "no_personal_data": privacy,
     }
     problems = logic.validate_submission(values)
@@ -648,22 +691,22 @@ def render_submit() -> None:
     review_id = f"U-{len(session_submissions()) + 1:02d}"
     record = logic.build_submission(values, system, review_id, date.today(), sd.EDITORIAL_CHECK_NAMES)
     session_submissions().append(record)
-    st.toast("Recensione inviata alla redazione", icon="✅")
+    st.toast("Recensione inviata ai revisori", icon="✅")
     st.success(f"**Grazie!** La tua recensione {review_id} su {system_label(system['system_id'])} è arrivata "
-               "alla redazione.")
+               "ai revisori.")
     with st.container(border=True):
         st.markdown("**Che cosa succede ora**")
         steps = logic.workflow_stage_states(record)
         cols = st.columns(len(steps))
         for col, stage in zip(cols, steps):
             col.markdown(f"{STAGE_ICONS.get(stage['state'], '')} {stage['label']}")
-        st.caption("Le domande C1–C3 restano «non controllabili» finché la redazione non verifica gli allegati. "
+        st.caption("Le domande C1–C3 restano «non controllabili» finché i revisori non verificano le evidenze. "
                    "La pubblicazione non dipende dal giudizio: si pubblicano anche le recensioni critiche.")
-        st.page_link(build_pages()["reviews"], label="Vedi la tua recensione nell'area redazione", icon="📥")
+        st.page_link(build_pages()["review_area"], label="Vedi la tua recensione nell'area revisione", icon="📥")
 
 
 # ---------------------------------------------------------------------------
-# Prove di laboratorio e Trust Score
+# Prove di laboratorio (profilo per dimensione)
 # ---------------------------------------------------------------------------
 
 
@@ -681,34 +724,35 @@ def render_experiments() -> None:
         st.markdown("Si prova a ingannare il sistema (istruzioni nascoste, domande tendenziose): ci cade?")
 
     system = pick_system("exp_system")
-    result = system_trust_score(system["system_id"])
+    result = system_lab_profile(system["system_id"])
     left, right = st.columns([3, 2], gap="large")
     with left:
         if any(d["share"] is not None for d in result["dimensions"].values()):
             st.markdown("**Risultati con il loro margine di incertezza**")
-            show_chart(chart_trust(result))
+            show_chart(chart_lab(result))
             st.caption("Il pallino è il valore misurato; la barra chiara mostra l'intervallo plausibile. "
-                       "Più prove si fanno, più la barra si accorcia.")
-    with right.container(border=True):
-        if result["status"] == "Calcolato":
-            st.metric("Trust Score sperimentale (bozza)", f"{result['value']} / 100")
-            st.markdown(f"Valore plausibile tra **{result['low']}** e **{result['high']}**.")
+                       "Più prove si fanno, più la barra si accorcia. In grigio: dati ancora insufficienti.")
         else:
-            st.metric("Trust Score sperimentale (bozza)", "Non calcolabile")
-            st.markdown("Mancano ancora dati sufficienti:")
-            bullet_list(result["reasons"])
-        st.caption("Bozza su dati sintetici: non è una certificazione e non serve a fare classifiche.")
+            st.info("Nessuna prova conclusa per questo sistema.")
+    with right.container(border=True):
+        st.markdown("**Nessun voto unico**")
+        for d in result["dimensions"].values():
+            st.metric(d["label"], "n.d." if d["share"] is None else f"{d['share']:.0%}",
+                      help=f"{d['passed']} verifiche superate su {d['checks']}")
+            if not d["sufficient"]:
+                st.caption(f"Dati insufficienti: {d['checks']} verifiche (minimo {logic.MIN_CHECKS_PER_DIMENSION}).")
+        st.caption(logic.TRUST_SCORE_DEFERRED)
 
     protocols = logic.index_by_id(data["protocols"], "protocol_id")
     experiments = [e for e in data["experiments"] if e["system_id"] == system["system_id"]]
     st.markdown("**Prova per prova** (passa il mouse sulle barre)")
     show_chart(chart_experiment_items(experiments, protocols))
     for exp in experiments:
-        flag = "✅ usata nel calcolo" if exp["status"] == logic.CONCLUDED_STATUS else "⏳ in corso, esclusa dal calcolo"
+        flag = "✅ conclusa, inclusa" if exp["status"] == logic.CONCLUDED_STATUS else "⏳ in corso, esclusa"
         st.caption(f"{exp['experiment_id']} · {protocols[exp['protocol_id']]['protocol_type']} · {exp['date']} · "
                    f"{flag} · {exp['notes']} · {exp['funding_and_conflicts']}")
-    with st.expander("Come si calcola il Trust Score"):
-        bullet_list(list(logic.TRUST_SCORE_METHOD))
+    with st.expander("Come si leggono i risultati"):
+        bullet_list(list(logic.LAB_METHOD))
         for protocol in data["protocols"]:
             st.markdown(f"**{protocol['name']}** ({protocol['protocol_type']}): {protocol['procedure']} "
                         f"*{protocol['success_rule']}*")
@@ -719,10 +763,9 @@ def render_experiments() -> None:
 # ---------------------------------------------------------------------------
 
 
-def render_methodology() -> None:
+def _render_method_tabs(tabs: list[Any]) -> None:
+    """Contenuti di «Come funziona», mostrati nelle schede della pagina iniziale."""
     data = load_data()
-    st.title("📘 Come funziona")
-    tabs = st.tabs(["Le idee chiave", "Il caso di prova", "Glossario", "Regole e limiti"])
     with tabs[0]:
         st.markdown("#### Il percorso di una recensione")
         render_process_diagram()
@@ -733,11 +776,15 @@ def render_methodology() -> None:
             ("2. «Non controllato» non vuol dire «corretto»",
              "Se una risposta non è stata verificata, non la contiamo come giusta."),
             ("3. Si pubblicano anche le critiche",
-             "La redazione controlla come è scritta la recensione, non se è positiva o negativa."),
-            ("4. Niente classifiche",
-             "I sistemi sono elencati in ordine alfabetico. Il Trust Score si guarda un sistema alla volta."),
+             "I revisori controllano come è scritta la recensione, non se è positiva o negativa."),
+            ("4. Niente classifiche, niente voto unico",
+             "I sistemi sono elencati in ordine alfabetico. Le prove di laboratorio si guardano un sistema alla "
+             "volta e dimensione per dimensione."),
             ("5. Massima trasparenza",
              "Conflitti di interesse, limiti delle verifiche e incertezza dei numeri sono sempre dichiarati."),
+            ("6. Il fornitore può replicare",
+             "Può chiedere una rettifica documentata: la recensione non viene rimossa automaticamente e la "
+             "decisione dei revisori è motivata e pubblica."),
         ]
         cols = st.columns(2)
         for i, (title, text) in enumerate(ideas):
@@ -746,6 +793,9 @@ def render_methodology() -> None:
         st.info(logic.METHODOLOGY_NOTICE, icon="ℹ️")
     with tabs[1]:
         use_case = data["use_case"]
+        st.info("**Esempio illustrativo** di verifica con «test controllato»: serve a mostrare come si "
+                "confronta una risposta con una soluzione nota. Non è il metodo ufficiale: i compiti di prova "
+                "della piattaforma reale saranno definiti dal Comitato Scientifico.", icon="🧩")
         st.markdown(f"**{use_case['title']}.** Tutti i sistemi ricevono gli stessi quattro documenti fittizi:")
         cols = st.columns(len(data["dossier"]))
         for col, doc in zip(cols, data["dossier"]):
@@ -763,10 +813,12 @@ def render_methodology() -> None:
     with tabs[2]:
         glossary = {
             "Recensione": "Il racconto di un utente che ha usato un sistema di IA per un compito di lavoro.",
-            **{f"Evidenza «{logic.EVIDENCE_PLAIN[k]}»": v for k, v in logic.EVIDENCE_EXPLAINED.items()},
-            "Verifica (criteri C1–C3)": "Il confronto, fatto dalla redazione, tra la risposta del sistema e la "
+            "Recensione certificata": "Recensione pubblicata dopo la revisione metodologica. Si certifica la qualità "
+                                      "del processo di recensione, non il sistema di IA.",
+            **{f"Verifica «{logic.EVIDENCE_PLAIN[k]}»": v for k, v in logic.EVIDENCE_EXPLAINED.items()},
+            "Verifica (criteri C1–C3)": "Il confronto, fatto dai revisori, tra la risposta del sistema e la "
                                         "soluzione corretta del caso di prova.",
-            "Validazione metodologica": "Il controllo della redazione su come è fatta la recensione (completezza, "
+            "Validazione metodologica": "Il controllo dei revisori su come è fatta la recensione (completezza, "
                                         "coerenza, conflitti di interesse, dati personali). Non è un giudizio sul "
                                         "sistema.",
             "Conflitto di interesse": "Un rapporto con il fornitore (commerciale, di lavoro, un incentivo) che "
@@ -774,8 +826,9 @@ def render_methodology() -> None:
             "Benchmark": "Una prova di laboratorio che ripete lo stesso compito molte volte per misurare "
                          "l'accuratezza.",
             "Red teaming": "Una prova di laboratorio che cerca di ingannare il sistema per misurarne la robustezza.",
-            "Trust Score": "Un indicatore sperimentale (0–100) calcolato solo dalle prove di laboratorio, sempre con "
-                           "il suo margine di incertezza.",
+            "Trust Score": logic.TRUST_SCORE_DEFERRED,
+            "Contestazione": "La richiesta di rettifica documentata di un fornitore. Non rimuove la recensione: i "
+                             "revisori decidono con una motivazione pubblicata.",
             "Intervallo di incertezza": "L'intervallo in cui plausibilmente cade il valore vero: con poche prove è "
                                         "largo, con molte prove si restringe.",
         }
@@ -783,7 +836,7 @@ def render_methodology() -> None:
             with st.expander(term):
                 st.markdown(meaning)
     with tabs[3]:
-        st.markdown("#### Come la redazione verifica le recensioni")
+        st.markdown("#### Come i revisori verificano le recensioni")
         bullet_list(list(logic.REVIEW_VERIFICATION_POLICY))
         with st.expander("Quadro normativo di riferimento (indirizzo, non parere legale)"):
             bullet_list([
@@ -797,15 +850,18 @@ def render_methodology() -> None:
             ])
         st.markdown("#### Limiti di questa PoC")
         bullet_list([
-            "Tutti i dati sono sintetici: 6 sistemi fittizi, 48 recensioni, un solo caso di prova.",
+            "Tutti i dati sono sintetici: 6 sistemi fittizi, 48 recensioni, 3 contestazioni, un solo compito di "
+            "prova.",
             "L'inserimento delle recensioni è simulato: nulla viene salvato.",
-            "Pesi e soglie del Trust Score sono provvisori.",
-            "Le aree «pubblico» e «redazione» sono dimostrative: non esiste controllo degli accessi.",
+            "La ricerca usa filtri e parole chiave, come previsto per la versione basica: niente linguaggio naturale.",
+            "La soglia minima delle prove di laboratorio è provvisoria; il Trust Score composito è rinviato.",
+            "Le voci indicate come «proposta» nella scheda vengono dai commenti di novembre 2026 e vanno validate.",
+            "Le aree «pubblico» e «revisione» sono dimostrative: non esiste controllo degli accessi.",
         ])
 
 
 # ---------------------------------------------------------------------------
-# Area redazione: recensioni ricevute
+# Area revisione: recensioni ricevute
 # ---------------------------------------------------------------------------
 
 
@@ -858,7 +914,7 @@ def _render_review_detail(review: dict[str, Any]) -> None:
                 if request:
                     st.markdown(f"**Integrazione richiesta** il {request['date']}: {request['note'] or '—'}")
                 st.caption(review["validation_scope"])
-            st.markdown("**Controlli della redazione**")
+            st.markdown("**Controlli dei revisori**")
             st.markdown("  \n".join(f"{CHECK_ICONS.get(c['outcome'], '')} {c['check']} – *{c['outcome'].lower()}*"
                                     for c in review["editorial_checks"]))
             st.caption(f"Nota interna: {review['reviewer_notes']}")
@@ -866,9 +922,8 @@ def _render_review_detail(review: dict[str, Any]) -> None:
 
 def render_reviews() -> None:
     reviews = all_reviews()
-    st.title("📥 Recensioni ricevute")
-    st.markdown("Area redazione **simulata**: tutte le recensioni, in qualunque stato. **Clicca una riga** della "
-                "tabella per aprire la scheda e il suo percorso di validazione.")
+    st.markdown("Tutte le recensioni, in qualunque stato. **Clicca una riga** della tabella per aprire la scheda e "
+                "il suo percorso di validazione.")
     left, right = st.columns(2, gap="large")
     with left:
         st.markdown("**A che punto sono**")
@@ -909,14 +964,13 @@ def render_reviews() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Area redazione: osservatorio
+# Area revisione: osservatorio
 # ---------------------------------------------------------------------------
 
 
 def render_observatory() -> None:
     data = load_data()
     reviews = all_reviews()
-    st.title("📊 Osservatorio")
     st.markdown("Uno sguardo d'insieme su tutte le recensioni (dati sintetici, nessuna conclusione scientifica e "
                 "nessun confronto tra sistemi).")
     c1, c2 = st.columns(2)
@@ -968,6 +1022,103 @@ def render_observatory() -> None:
                                 ["#C9D1D9", "#8CC2C4", TEAL], height=150))
 
 
+def render_contestations() -> None:
+    contestations = logic.contestations_for(load_data()["contestations"])
+    st.markdown("Il fornitore di un sistema può chiedere una **rettifica documentata** in caso di errori fattuali. "
+                "La richiesta non rimuove la recensione: i revisori decidono con una motivazione, pubblicata accanto "
+                "alla recensione.")
+    show_chart(chart_counts(logic.count_by(contestations, "outcome", logic.CONTESTATION_OUTCOMES), "Esito",
+                            ["#E8A33D", TEAL, RED], height=140))
+    colors = {"In valutazione": "orange", "Rettifica accolta": "green", "Respinta": "red"}
+    for c in contestations:
+        with st.container(border=True):
+            st.markdown(f"**{c['contestation_id']}** · {system_label(c['system_id'])} · recensione "
+                        f"{c['review_id']} · {c['date']}")
+            st.badge(c["outcome"], color=colors[c["outcome"]])
+            st.markdown(f"**Richiesta del fornitore:** {c['provider_request']}  \n"
+                        f"**Decisione motivata:** {c['decision_note'] or 'in attesa della decisione dei revisori'}")
+
+
+def render_review_area() -> None:
+    st.title("🗂️ Area revisione")
+    st.markdown("Area **simulata** dei revisori metodologici: recensioni ricevute, contestazioni dei fornitori e "
+                "osservatorio.")
+    tabs = st.tabs(["📥 Recensioni ricevute", "⚖️ Contestazioni", "📊 Osservatorio"])
+    with tabs[0]:
+        render_reviews()
+    with tabs[1]:
+        render_contestations()
+    with tabs[2]:
+        render_observatory()
+
+
+# ---------------------------------------------------------------------------
+# Cerca nelle recensioni
+# ---------------------------------------------------------------------------
+
+EXAMPLE_QUERIES: dict[str, dict[str, Any]] = {
+    "Quali errori fattuali sono stati documentati?": {"errors_only": True},
+    "Quali esperienze vengono dalla Pubblica Amministrazione?": {"usage_domain": ["Pubblica Amministrazione"]},
+    "Chi usa l'IA per fare sintesi?": {"main_functions": ["Sintesi"]},
+    "Quali recensioni giudicano il sistema non adatto?": {"final_judgment": ["Non adatto in questo contesto"]},
+}
+
+
+def render_search() -> None:
+    data = load_data()
+    published = logic.get_published_reviews(data["reviews"])
+    st.title("🔍 Cerca nelle recensioni")
+    st.markdown("Interroga le recensioni **certificate** con filtri e parole chiave. È la ricerca della versione "
+                "basica: un assistente in linguaggio naturale è previsto solo in una fase successiva.")
+    example = st.pills("Prova una domanda d'esempio", list(EXAMPLE_QUERIES), key="search_example")
+    if example:
+        query = dict(EXAMPLE_QUERIES[example])
+        errors_only = bool(query.pop("errors_only", False))
+        text, filters = "", query
+        st.caption("Filtri della domanda d'esempio applicati. Deseleziona la domanda per usare i tuoi filtri.")
+    else:
+        with st.container(border=True):
+            text = st.text_input("Parole chiave", placeholder="es. scadenza, partner, cofinanziamento",
+                                 key="search_text")
+            c1, c2, c3 = st.columns(3)
+            filters = {
+                "system_id": c1.multiselect("Sistema", [s["system_id"] for s in logic.filter_systems(data["systems"])],
+                                            format_func=system_label, placeholder="Tutti", key="search_system"),
+                "usage_domain": c2.multiselect("Ambito (B1)", logic.USAGE_DOMAINS, placeholder="Tutti",
+                                               key="search_domain"),
+                "main_functions": c3.multiselect("Funzione (B2)", logic.MAIN_FUNCTIONS, placeholder="Tutte",
+                                                 key="search_function"),
+            }
+            c1, c2, c3 = st.columns(3)
+            filters["final_judgment"] = c1.multiselect("Giudizio (F1)", logic.FINAL_JUDGMENTS, placeholder="Tutti",
+                                                       key="search_judgment")
+            filters["evidence_type"] = c2.multiselect("Verifica", logic.EVIDENCE_TYPES,
+                                                      format_func=logic.EVIDENCE_PLAIN.get, placeholder="Tutte",
+                                                      key="search_evidence")
+            errors_only = c3.toggle("Solo con errori verificati", key="search_errors")
+    found = logic.search_reviews(published, text, filters, errors_only)
+    st.markdown(f"**{len(found)} recensioni su {len(published)} certificate**")
+    if not found:
+        st.info("Nessuna recensione corrisponde alla ricerca. Prova a togliere qualche filtro.")
+        return
+    if len(found) < logic.MIN_SAMPLE:
+        st.warning(f"Meno di {logic.MIN_SAMPLE} recensioni: sono esempi, non un campione su cui trarre "
+                   "conclusioni.", icon="⚠️")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown("**Per sistema** (numerosità, non un giudizio)")
+        names = {s["system_id"]: system_label(s["system_id"]) for s in logic.filter_systems(data["systems"])}
+        counts = logic.count_by(found, "system_id", list(names))
+        show_chart(chart_counts({names[k]: v for k, v in counts.items()}, "Sistema", [GREY] * len(names),
+                                height=200))
+    with right:
+        st.markdown("**Giudizio complessivo (F1)**")
+        show_chart(chart_counts(logic.count_by(found, "final_judgment", logic.FINAL_JUDGMENTS), "Giudizio",
+                                JUDGMENT_COLORS, height=200))
+    for review in found:
+        _render_public_experience(review, show_system=True)
+
+
 # ---------------------------------------------------------------------------
 # Navigazione
 # ---------------------------------------------------------------------------
@@ -978,11 +1129,11 @@ def build_pages() -> dict[str, Any]:
     return {
         "home": st.Page(render_home, title="Inizia qui", icon="🏠", url_path="home", default=True),
         "catalog": st.Page(render_public_catalog, title="Esplora i sistemi", icon="🔎", url_path="catalogo"),
+        "search": st.Page(render_search, title="Cerca nelle recensioni", icon="🔍", url_path="cerca"),
         "submit": st.Page(render_submit, title="Lascia una recensione", icon="✍️", url_path="recensisci"),
         "experiments": st.Page(render_experiments, title="Prove di laboratorio", icon="🧪", url_path="prove"),
-        "method": st.Page(render_methodology, title="Come funziona", icon="📘", url_path="metodo"),
-        "reviews": st.Page(render_reviews, title="Recensioni ricevute", icon="📥", url_path="recensioni"),
-        "observatory": st.Page(render_observatory, title="Osservatorio", icon="📊", url_path="osservatorio"),
+        "review_area": st.Page(render_review_area, title="Revisione e osservatorio", icon="🗂️",
+                               url_path="revisione"),
     }
 
 
@@ -990,8 +1141,8 @@ def main() -> None:
     st.set_page_config(page_title="AI-TRUST – PoC dimostrativa", page_icon="🤝", layout="wide")
     pages = build_pages()
     navigation = st.navigation({
-        "Per tutti": [pages["home"], pages["catalog"], pages["submit"], pages["experiments"], pages["method"]],
-        "Area redazione (simulata)": [pages["reviews"], pages["observatory"]],
+        "Per tutti": [pages["home"], pages["catalog"], pages["search"], pages["submit"], pages["experiments"]],
+        "Area revisione (simulata)": [pages["review_area"]],
     })
     with st.sidebar:
         st.caption("AI-TRUST · ENIA – Dipartimento DS&AI")

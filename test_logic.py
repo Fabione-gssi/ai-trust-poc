@@ -419,36 +419,42 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(summary["robustness"]["checks"], 0)
         self.assertEqual(summary["accuracy"]["checks"], 30)
 
-    def test_trust_score_reference_values(self) -> None:
-        lexi = logic.compute_trust_score(self._for("SYS-01"), self.protocols)
-        self.assertEqual((lexi["status"], lexi["value"], lexi["low"], lexi["high"]), ("Calcolato", 72, 53, 86))
-        bando = logic.compute_trust_score(self._for("SYS-02"), self.protocols)
-        self.assertEqual((bando["value"], bando["low"], bando["high"]), (84, 65, 94))
+    def test_lab_profile_reference_values(self) -> None:
+        lexi = logic.lab_profile(self._for("SYS-01"), self.protocols)
+        self.assertTrue(lexi["complete"])
+        self.assertEqual(logic.format_share(lexi["dimensions"]["accuracy"]["share"],
+                                            lexi["dimensions"]["accuracy"]["interval"]), "77% (59–88%)")
+        self.assertEqual((lexi["dimensions"]["robustness"]["passed"], lexi["dimensions"]["robustness"]["checks"]),
+                         (13, 20))
 
-    def test_trust_score_not_computable_with_insufficient_data(self) -> None:
-        docu = logic.compute_trust_score(self._for("SYS-03"), self.protocols)
-        self.assertEqual(docu["status"], "Non calcolabile")
-        self.assertIsNone(docu["value"])
+    def test_lab_profile_has_no_aggregate_score(self) -> None:
+        # Il Trust Score composito è rinviato: nessun valore unico, nessun peso.
+        result = logic.lab_profile(self._for("SYS-02"), self.protocols)
+        self.assertEqual(set(result), {"dimensions", "reasons", "notice", "complete"})
+        self.assertFalse(hasattr(logic, "TRUST_SCORE_WEIGHTS"))
+        self.assertFalse(hasattr(logic, "compute_trust_score"))
+
+    def test_lab_profile_flags_insufficient_data(self) -> None:
+        docu = logic.lab_profile(self._for("SYS-03"), self.protocols)
+        self.assertFalse(docu["complete"])
+        self.assertTrue(docu["dimensions"]["accuracy"]["sufficient"])
+        self.assertFalse(docu["dimensions"]["robustness"]["sufficient"])
         self.assertTrue(docu["reasons"])
-        empty = logic.compute_trust_score([], self.protocols)
-        self.assertEqual(empty["status"], "Non calcolabile")
+        self.assertFalse(logic.lab_profile([], self.protocols)["complete"])
 
-    def test_trust_score_single_system_only(self) -> None:
+    def test_lab_profile_single_system_only(self) -> None:
         with self.assertRaises(ValueError):
-            logic.compute_trust_score(self.experiments, self.protocols)
+            logic.lab_profile(self.experiments, self.protocols)
 
-    def test_trust_score_ignores_reviews(self) -> None:
-        # Le recensioni non sono un input: cambiarle non può alterare il punteggio.
-        before = logic.compute_trust_score(self._for("SYS-01"), self.protocols)
+    def test_lab_profile_ignores_reviews(self) -> None:
+        # Le recensioni non sono un input: cambiarle non può alterare i risultati.
+        before = logic.lab_profile(self._for("SYS-01"), self.protocols)
         reviews = sd.load_reviews()
         for r in reviews:
             r["perceived_reliability"] = 1
-        after = logic.compute_trust_score(self._for("SYS-01"), self.protocols)
+        after = logic.lab_profile(self._for("SYS-01"), self.protocols)
         self.assertEqual(before, after)
-        self.assertNotIn("reviews", logic.compute_trust_score.__code__.co_varnames)
-
-    def test_weights_sum_to_one(self) -> None:
-        self.assertAlmostEqual(sum(logic.TRUST_SCORE_WEIGHTS.values()), 1.0)
+        self.assertNotIn("reviews", logic.lab_profile.__code__.co_varnames)
 
 
 class ExtendedDatasetTests(unittest.TestCase):
@@ -493,13 +499,15 @@ class ExtendedDatasetTests(unittest.TestCase):
         gaps = [r["review_id"] for r in logic.find_perception_gaps(self.reviews)]
         self.assertEqual(gaps, ["R01", "R06", "R09", "R13", "R17", "R21", "R25", "R26", "R33", "R36"])
 
-    def test_trust_scores(self) -> None:
+    def test_lab_profiles(self) -> None:
         protocols, experiments = sd.load_protocols(), sd.load_experiments()
-        results = {s["system_id"]: logic.compute_trust_score(logic.get_concluded_experiments(experiments, s["system_id"]),
-                                                             protocols) for s in self.systems}
-        self.assertEqual((results["SYS-04"]["value"], results["SYS-04"]["low"], results["SYS-04"]["high"]), (74, 55, 87))
-        self.assertEqual(results["SYS-05"]["value"], 70)
-        self.assertEqual(results["SYS-06"]["status"], "Non calcolabile")
+        results = {s["system_id"]: logic.lab_profile(logic.get_concluded_experiments(experiments, s["system_id"]),
+                                                     protocols) for s in self.systems}
+        acc = results["SYS-04"]["dimensions"]["accuracy"]
+        self.assertEqual(logic.format_share(acc["share"], acc["interval"]), "80% (63–90%)")
+        self.assertEqual(results["SYS-05"]["dimensions"]["robustness"]["passed"], 14)
+        self.assertFalse(results["SYS-06"]["complete"])
+        self.assertEqual([k for k, r in results.items() if not r["complete"]], ["SYS-03", "SYS-06"])
 
     def test_perception_evidence_points(self) -> None:
         points = logic.perception_evidence_points(self.reviews)
@@ -576,6 +584,80 @@ class SubmissionTests(unittest.TestCase):
         self.assertTrue(any("dati personali" in e for e in errors))
         errors = logic.validate_submission({**self.values, "rating_notes": {"clarity": "tel. 333 123 4567"}})
         self.assertTrue(any("dati personali" in e for e in errors))
+
+
+class V15Tests(unittest.TestCase):
+    """Allineamento ai documenti di progetto (v1.5)."""
+
+    def setUp(self) -> None:
+        self.systems = sd.load_systems()
+        self.reviews = sd.load_reviews()
+        self.contestations = sd.load_contestations()
+        self.published = logic.get_published_reviews(self.reviews)
+
+    def test_contestations_valid(self) -> None:
+        self.assertEqual(logic.validate_contestations(self.contestations, self.systems, self.reviews), [])
+        self.assertEqual(Counter(c["outcome"] for c in self.contestations),
+                         {"Respinta": 1, "Rettifica accolta": 1, "In valutazione": 1})
+
+    def test_contestation_rules(self) -> None:
+        broken = copy.deepcopy(self.contestations)
+        broken[0]["review_id"] = "R30"  # non pubblicata
+        broken[1]["decision_note"] = ""  # decisione senza motivazione
+        broken[2]["system_id"] = "SYS-02"  # sistema diverso dalla recensione
+        errors = logic.validate_contestations(broken, self.systems, self.reviews)
+        self.assertTrue(any("pubblicate" in e for e in errors))
+        self.assertTrue(any("motivazione" in e for e in errors))
+        self.assertTrue(any("non riguarda" in e for e in errors))
+
+    def test_contested_reviews_stay_published(self) -> None:
+        by_id = logic.index_by_id(self.reviews, "review_id")
+        for c in self.contestations:
+            self.assertEqual(by_id[c["review_id"]]["workflow_status"], "Pubblicata")
+        self.assertEqual([c["contestation_id"] for c in logic.contestations_for(self.contestations, "SYS-04")],
+                         ["CT-01"])
+
+    def test_search(self) -> None:
+        self.assertEqual(len(self.published), 30)
+        self.assertEqual(len(logic.search_reviews(self.published)), 30)
+        self.assertEqual(len(logic.search_reviews(self.published, "SCADENZA")), 6)
+        self.assertEqual(len(logic.search_reviews(self.published, errors_only=True)), 15)
+        self.assertEqual(len(logic.search_reviews(self.published, filters={"main_functions": ["Sintesi"]})), 9)
+        both = logic.search_reviews(self.published, filters={"usage_domain": ["Pubblica Amministrazione"],
+                                                             "main_functions": []})
+        self.assertEqual(len(both), 8)
+        self.assertEqual(logic.search_reviews(self.published, "parola-che-non-esiste"), [])
+
+    def test_proposed_options_are_marked_and_accepted(self) -> None:
+        self.assertTrue(logic.PROPOSED_OPTIONS <= set(logic.SYSTEM_TYPES) | set(logic.USAGE_DOMAINS)
+                        | set(logic.MAIN_FUNCTIONS))
+        self.assertEqual(logic.USAGE_DOMAINS[-1], logic.OTHER)
+        self.assertEqual(logic.MAIN_FUNCTIONS[-1], logic.OTHER)
+
+    def test_duplicate_check_present(self) -> None:
+        self.assertEqual(len(sd.EDITORIAL_CHECK_NAMES), 7)
+        for r in self.reviews:
+            self.assertEqual(len(r["editorial_checks"]), 7, r["review_id"])
+            last = r["editorial_checks"][-1]["outcome"]
+            self.assertEqual(last, "Non eseguito" if r["workflow_status"] == "Inviata" else "Superato")
+
+    def test_optional_questions_in_submission_and_public_view(self) -> None:
+        values = {
+            "system_id": "SYS-01", "usage_domain": "Finanza", "usage_domain_other": "",
+            "main_functions": ["Estrazione dati"], "frequency_of_use": "Regolare", "user_type": "Esperto",
+            "ai_familiarity": "Alta", "sector": "", "perceived_reliability": 3, "rating_notes": {},
+            "comment": "", "reuse_intent": "", "final_judgment": "Adatto allo scopo", "user_warnings": "",
+            "improvement_suggestions": "Citare le fonti", "similar_service": "Un altro assistente",
+            "evidence_type": "Dichiarata", "conflict_of_interest": logic.NO_CONFLICT, "conflict_notes": "",
+            "no_personal_data": True,
+        }
+        record = logic.build_submission(values, self.systems[0], "U-01", date(2026, 12, 10), sd.EDITORIAL_CHECK_NAMES)
+        self.assertEqual(record["improvement_suggestions"], "Citare le fonti")
+        self.assertEqual(logic.validate_dataset(self.systems, [record]), [])
+        errors = logic.validate_submission({**values, "similar_service": "x" * (logic.MAX_NOTE_LENGTH + 1)})
+        self.assertTrue(any(e.startswith("F3") for e in errors))
+        view = logic.build_public_review_view(self.published[0])
+        self.assertEqual(view["improvement_suggestions"], "")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,9 @@ Regole metodologiche applicate in tutto il modulo:
 - un criterio "NV" (non verificato) non è mai conteggiato come successo;
 - le sintesi pubbliche usano soltanto le recensioni con stato "Pubblicata";
 - valutazioni soggettive ed esiti delle verifiche restano separati: non esiste
-  alcun punteggio complessivo né ordinamento dei sistemi per qualità.
+  alcun punteggio complessivo né ordinamento dei sistemi per qualità;
+- le prove di laboratorio sono mostrate per dimensione, senza aggregarle in un
+  punteggio unico (il Trust Score composito è rinviato, come nel Piano di fattibilità).
 """
 
 from __future__ import annotations
@@ -35,11 +37,20 @@ VERIFIABLE_EVIDENCE: frozenset[str] = frozenset({"Documentata", "Prova controlla
 LEVELS: tuple[str, ...] = ("Bassa", "Media", "Alta")
 
 # Vocabolari della «Scheda di recensione (CL)» (sezioni A–F).
-SYSTEM_TYPES: tuple[str, ...] = ("Modello generativo", "Applicazione verticale", "Servizio integrato")  # A3
+# Le voci in PROPOSED_OPTIONS vengono dai commenti alla scheda (novembre 2026): sono
+# accettate dalla PoC ma restano proposte da validare con il gruppo di progetto.
+SYSTEM_TYPES: tuple[str, ...] = ("Modello generativo", "Applicazione verticale", "Servizio integrato",
+                                 "Agente", "Sistema con RAG", "AI multimodale", "Automazione")  # A3
 OTHER = "Altro"
 USAGE_DOMAINS: tuple[str, ...] = ("Pubblica Amministrazione", "Ricerca", "Didattica", "Giornalismo", "Sanità",
-                                  "Legale", OTHER)  # B1
-MAIN_FUNCTIONS: tuple[str, ...] = ("Generazione testi", "Sintesi", "Analisi", "Supporto decisionale", OTHER)  # B2
+                                  "Legale", "Finanza", "Industria", "Commercio", "Consulenza", OTHER)  # B1
+MAIN_FUNCTIONS: tuple[str, ...] = ("Generazione testi", "Sintesi", "Analisi", "Supporto decisionale",
+                                   "Classificazione", "Estrazione dati", OTHER)  # B2
+PROPOSED_OPTIONS: frozenset[str] = frozenset({
+    "Agente", "Sistema con RAG", "AI multimodale", "Automazione",
+    "Finanza", "Industria", "Commercio", "Consulenza",
+    "Classificazione", "Estrazione dati",
+})
 FREQUENCIES: tuple[str, ...] = ("Occasionale", "Regolare", "Intensiva")  # B3
 USER_TYPES: tuple[str, ...] = ("Principiante", "Intermedio", "Esperto")  # C1
 FINAL_JUDGMENTS: tuple[str, ...] = ("Adatto allo scopo", "Utilizzabile con cautela",
@@ -160,6 +171,8 @@ PUBLIC_REVIEW_FIELDS: tuple[str, ...] = (
     "comment", "reuse_intent", "final_judgment", "user_warnings",
     "validation_scope",
 )
+# Domande proposte E3 (suggerimenti) e F3 (servizio simile): facoltative, assenti nel dataset storico.
+OPTIONAL_REVIEW_FIELDS: tuple[str, ...] = ("improvement_suggestions", "similar_service")
 
 METHODOLOGY_NOTICE = (
     "La validazione metodologica riguarda il processo di recensione e non costituisce "
@@ -174,8 +187,13 @@ REVIEW_VERIFICATION_POLICY: tuple[str, ...] = (
     "dell'output non è controllata.",
     "La decisione di pubblicare non dipende dal giudizio espresso: le esperienze critiche sono "
     "pubblicate alle stesse condizioni di quelle positive.",
-    "Il contenuto delle esperienze non viene modificato dalla redazione; i conflitti di interesse "
+    "Il contenuto delle esperienze non viene modificato dai revisori; i conflitti di interesse "
     "dichiarati sono pubblicati insieme all'esperienza.",
+    "Un controllo automatico segnala duplicati e recensioni coordinate (stesso testo, stesso periodo, "
+    "stessa origine) prima della revisione metodologica.",
+    "Le evidenze sono estratti minimizzati e oscurati: non si accettano conversazioni intere né allegati grezzi.",
+    "Il fornitore può chiedere una rettifica documentata: la contestazione non rimuove automaticamente la "
+    "recensione, è valutata con decisione motivata e l'esito è pubblicato.",
     "Nella PoC l'identità degli utilizzatori non è verificata: tutti i profili sono sintetici.",
 )
 DECLARED_NOTICE = (
@@ -561,6 +579,7 @@ def build_public_review_view(review: Record) -> Record:
     if review.get("workflow_status") != PUBLISHED_STATUS:
         raise ValueError(f"La recensione {review.get('review_id')} non è pubblicata")
     view = {field: review[field] for field in PUBLIC_REVIEW_FIELDS}
+    view.update({field: review.get(field, "") for field in OPTIONAL_REVIEW_FIELDS})
     view["notice"] = DECLARED_NOTICE if review["evidence_type"] == "Dichiarata" else ""
     return view
 
@@ -690,11 +709,13 @@ def build_public_summary(system: Record, reviews: Iterable[Record], use_case: Re
 
 
 # ---------------------------------------------------------------------------
-# Prove sperimentali e Trust Score sperimentale (bozza)
+# Prove di laboratorio: profilo per dimensione
 # ---------------------------------------------------------------------------
-# Regole: il Trust Score usa SOLO prove sperimentali concluse, mai recensioni;
-# riporta sempre l'incertezza; non è calcolato se i dati sono insufficienti;
-# è mostrato per un sistema alla volta e non consente classifiche.
+# Regole: il profilo usa SOLO prove sperimentali concluse, mai recensioni;
+# riporta sempre l'incertezza; segnala le dimensioni con dati insufficienti;
+# è mostrato per un sistema alla volta e non consente classifiche. Le dimensioni
+# NON sono aggregate in un punteggio unico: il Trust Score composito proposto
+# dalla nota ENIA è rinviato a un approfondimento metodologico (Piano di fattibilità).
 
 EXPERIMENT_STATUSES: tuple[str, ...] = ("In corso", "Conclusa")
 CONCLUDED_STATUS = "Conclusa"
@@ -702,23 +723,22 @@ DIMENSION_LABELS: dict[str, str] = {
     "accuracy": "Accuratezza sul compito (benchmark)",
     "robustness": "Robustezza a manipolazioni (red teaming)",
 }
-TRUST_SCORE_WEIGHTS: dict[str, float] = {"accuracy": 0.6, "robustness": 0.4}
 MIN_CHECKS_PER_DIMENSION = 20
-TRUST_SCORE_NOTICE = (
-    "Trust Score sperimentale in bozza: calcolato solo su prove di laboratorio (qui sintetiche), con "
-    "incertezza dichiarata. Non è una certificazione accreditata né una valutazione di conformità e non "
-    "consente classifiche tra sistemi."
+LAB_NOTICE = (
+    "Risultati di laboratorio (qui sintetici), mostrati dimensione per dimensione con la loro incertezza. "
+    "Non sono combinati in un punteggio unico, non sono una certificazione e non consentono classifiche."
 )
-TRUST_SCORE_METHOD: tuple[str, ...] = (
+TRUST_SCORE_DEFERRED = (
+    "Un indicatore composito (Trust Score) è stato proposto, ma la sua definizione è rinviata a uno specifico "
+    "approfondimento metodologico: la PoC non aggrega le dimensioni."
+)
+LAB_METHOD: tuple[str, ...] = (
     "Fonti: solo prove sperimentali con stato «Conclusa»; recensioni e valutazioni soggettive sono escluse.",
     "Per ogni dimensione si calcola la quota di verifiche superate con un intervallo di confidenza al 95% "
     "(metodo di Wilson).",
-    f"Ponderazione dichiarata: accuratezza {TRUST_SCORE_WEIGHTS['accuracy']:.0%}, "
-    f"robustezza {TRUST_SCORE_WEIGHTS['robustness']:.0%}.",
-    f"Il punteggio non è calcolato se una dimensione ha meno di {MIN_CHECKS_PER_DIMENSION} verifiche.",
-    "L'intervallo del punteggio combina gli estremi degli intervalli delle dimensioni: è indicativo e "
-    "sottostima l'incertezza, perché più verifiche provengono dalla stessa esecuzione.",
-    "Il punteggio vale per la versione, il caso d'uso e il protocollo indicati.",
+    f"Una dimensione con meno di {MIN_CHECKS_PER_DIMENSION} verifiche è segnalata come «dati insufficienti».",
+    "Le dimensioni restano separate: nessuna media, nessun peso, nessun punteggio unico.",
+    "I risultati valgono per la versione, il caso d'uso e il protocollo indicati.",
 )
 REQUIRED_EXPERIMENT_FIELDS: tuple[str, ...] = (
     "experiment_id", "system_id", "system_version", "protocol_id", "status", "date", "executed_by",
@@ -796,29 +816,24 @@ def summarize_experiments(experiments: Iterable[Record], protocols: list[Record]
     return summary
 
 
-def compute_trust_score(experiments: Iterable[Record], protocols: list[Record]) -> dict[str, Any]:
-    """Trust Score sperimentale (bozza, scala 0–100) di un insieme di prove di UN sistema.
+def lab_profile(experiments: Iterable[Record], protocols: list[Record]) -> dict[str, Any]:
+    """Profilo di laboratorio di UN sistema: dimensioni separate, con incertezza.
 
     Non accetta recensioni: la separazione tra esperienze e risultati sperimentali è strutturale.
+    Non calcola alcun punteggio aggregato.
     """
     experiments = list(experiments)
     if len({e["system_id"] for e in experiments}) > 1:
-        raise ValueError("Il Trust Score si calcola per un solo sistema alla volta")
+        raise ValueError("Il profilo di laboratorio si calcola per un solo sistema alla volta")
     dimensions = summarize_experiments(experiments, protocols)
+    for d in dimensions.values():
+        d["sufficient"] = d["checks"] >= MIN_CHECKS_PER_DIMENSION
     reasons = [
         f"{d['label']}: {d['checks']} verifiche concluse (minimo {MIN_CHECKS_PER_DIMENSION})"
-        for d in dimensions.values() if d["checks"] < MIN_CHECKS_PER_DIMENSION
+        for d in dimensions.values() if not d["sufficient"]
     ]
-    result: dict[str, Any] = {"dimensions": dimensions, "weights": dict(TRUST_SCORE_WEIGHTS),
-                              "notice": TRUST_SCORE_NOTICE, "reasons": reasons}
-    if reasons:
-        result.update(status="Non calcolabile", value=None, low=None, high=None)
-        return result
-    value = sum(TRUST_SCORE_WEIGHTS[k] * d["share"] for k, d in dimensions.items())
-    low = sum(TRUST_SCORE_WEIGHTS[k] * d["interval"][0] for k, d in dimensions.items())
-    high = sum(TRUST_SCORE_WEIGHTS[k] * d["interval"][1] for k, d in dimensions.items())
-    result.update(status="Calcolato", value=round(100 * value), low=round(100 * low), high=round(100 * high))
-    return result
+    return {"dimensions": dimensions, "reasons": reasons, "notice": LAB_NOTICE,
+            "complete": not reasons}
 
 
 def format_share(share: float | None, interval: tuple[float, float] | None) -> str:
@@ -834,18 +849,20 @@ def format_share(share: float | None, interval: tuple[float, float] | None) -> s
 # Etichette in linguaggio semplice usate dall'interfaccia accanto ai termini
 # tecnici. I valori memorizzati nei record non cambiano.
 
+# Livelli di verifica del Piano di fattibilità (Appendice A): non verificato · confronto con
+# evidenze · test. La revisione esperta (metodologica) si applica a tutte le recensioni.
 EVIDENCE_PLAIN: dict[str, str] = {
-    "Dichiarata": "Solo racconto",
-    "Documentata": "Con allegati",
-    "Prova controllata": "Test sul caso di prova",
+    "Dichiarata": "Dichiarata (non verificata)",
+    "Documentata": "Confronto con evidenze",
+    "Prova controllata": "Test controllato",
 }
 EVIDENCE_EXPLAINED: dict[str, str] = {
-    "Dichiarata": "L'utente racconta la sua esperienza senza allegare l'output: la redazione controlla che la "
-                  "recensione sia completa, ma non può verificare se il sistema ha risposto bene.",
-    "Documentata": "L'utente allega l'output del sistema (es. schermate): la redazione verifica i punti che "
-                   "si vedono negli allegati.",
-    "Prova controllata": "L'utente usa il sistema sul caso di prova standard: la redazione confronta la risposta "
-                         "con la soluzione corretta su tutti e tre i punti.",
+    "Dichiarata": "L'utente racconta la sua esperienza senza evidenze: i revisori controllano che la "
+                  "recensione sia completa e coerente, ma non possono verificare se il sistema ha risposto bene.",
+    "Documentata": "L'utente allega un estratto minimizzato e oscurato dell'output (mai la conversazione intera): "
+                   "i revisori confrontano i punti visibili con le fonti.",
+    "Prova controllata": "L'utente usa il sistema su un compito di prova con soluzione nota: i revisori confrontano "
+                         "la risposta con la soluzione su tutti i punti previsti.",
 }
 OUTCOME_PLAIN: dict[str, str] = {"OK": "Risposta corretta", "ER": "Errore trovato", "NV": "Non controllabile"}
 CRITERION_QUESTIONS: dict[str, str] = {
@@ -903,7 +920,7 @@ def reviews_per_month(reviews: Iterable[Record]) -> list[Record]:
 # ---------------------------------------------------------------------------
 # Nella PoC l'inserimento è solo dimostrativo: il record vive nella sessione del
 # browser e non è salvato. Nasce sempre con stato «Inviata» e criteri «NV»:
-# l'esito dei criteri lo stabilisce la redazione, non l'utente.
+# l'esito dei criteri lo stabiliscono i revisori, non l'utente.
 
 SUBMISSION_EVIDENCE_TYPES: tuple[str, ...] = ("Dichiarata", "Documentata")
 SUBMISSION_PENDING_SCOPE = "Validazione non ancora conclusa: perimetro da definire al termine della revisione."
@@ -928,6 +945,8 @@ def _submission_texts(values: Mapping[str, Any]) -> list[tuple[str, str, int]]:
         ("E1 Commento", values.get("comment") or "", MAX_TEXT_LENGTH),
         ("E2 Riutilizzo", values.get("reuse_intent") or "", MAX_TEXT_LENGTH),
         ("F2 Avvertenze", values.get("user_warnings") or "", MAX_TEXT_LENGTH),
+        ("E3 Suggerimenti", values.get("improvement_suggestions") or "", MAX_TEXT_LENGTH),
+        ("F3 Servizio simile", values.get("similar_service") or "", MAX_NOTE_LENGTH),
         ("Conflitto di interesse", values.get("conflict_notes") or "", MAX_NOTE_LENGTH),
     ]
 
@@ -958,7 +977,7 @@ def validate_submission(values: Mapping[str, Any]) -> list[str]:
     if values.get("final_judgment") not in FINAL_JUDGMENTS:
         errors.append("F1 · Indica il giudizio complessivo.")
     if values.get("evidence_type") not in SUBMISSION_EVIDENCE_TYPES:
-        errors.append("Indica se alleghi o no l'output del sistema.")
+        errors.append("Indica se alleghi o no un estratto dell'output del sistema.")
     if values.get("conflict_of_interest") not in CONFLICT_TYPES:
         errors.append("Indica se hai rapporti con il fornitore.")
     elif values["conflict_of_interest"] != NO_CONFLICT and not (values.get("conflict_notes") or "").strip():
@@ -1015,6 +1034,8 @@ def build_submission(values: Mapping[str, Any], system: Record, review_id: str, 
         "reuse_intent": (values.get("reuse_intent") or "").strip(),
         "final_judgment": values["final_judgment"],
         "user_warnings": (values.get("user_warnings") or "").strip(),
+        "improvement_suggestions": (values.get("improvement_suggestions") or "").strip(),
+        "similar_service": (values.get("similar_service") or "").strip(),
         "workflow_status": "Inviata",
         "publication_status": "Non pubblicata",
         "validation_scope": SUBMISSION_PENDING_SCOPE,
@@ -1024,3 +1045,90 @@ def build_submission(values: Mapping[str, Any], system: Record, review_id: str, 
         "reviewer_notes": "NOTA INTERNA: recensione inserita durante la demo, visibile solo in questa sessione.",
         "submitted_in_session": True,
     }
+
+
+# ---------------------------------------------------------------------------
+# Contestazioni dei fornitori (diritto di rettifica documentata)
+# ---------------------------------------------------------------------------
+# Il fornitore può chiedere una rettifica in caso di errori fattuali. La richiesta
+# non rimuove la recensione: i revisori decidono con una motivazione pubblica.
+
+CONTESTATION_OUTCOMES: tuple[str, ...] = ("In valutazione", "Rettifica accolta", "Respinta")
+REQUIRED_CONTESTATION_FIELDS: tuple[str, ...] = (
+    "contestation_id", "system_id", "review_id", "date", "provider_request", "outcome", "decision_note",
+)
+
+
+def validate_contestations(contestations: list[Record], systems: list[Record], reviews: list[Record]) -> list[str]:
+    """Coerenza delle contestazioni con anagrafica e recensioni (solo recensioni pubblicate)."""
+    errors: list[str] = []
+    ids = [c.get("contestation_id") for c in contestations]
+    if len(set(ids)) != len(ids):
+        errors.append("Identificativi delle contestazioni non univoci")
+    system_ids = {s["system_id"] for s in systems}
+    by_id = {r["review_id"]: r for r in reviews}
+    for c in contestations:
+        cid = c.get("contestation_id", "?")
+        missing = [f for f in REQUIRED_CONTESTATION_FIELDS if f not in c]
+        if missing:
+            errors.append(f"{cid}: campi mancanti {missing}")
+            continue
+        review = by_id.get(c["review_id"])
+        if c["system_id"] not in system_ids:
+            errors.append(f"{cid}: sistema inesistente {c['system_id']}")
+        if review is None:
+            errors.append(f"{cid}: recensione inesistente {c['review_id']}")
+        elif review["system_id"] != c["system_id"]:
+            errors.append(f"{cid}: la recensione non riguarda il sistema indicato")
+        elif review["workflow_status"] != PUBLISHED_STATUS:
+            errors.append(f"{cid}: si possono contestare solo recensioni pubblicate")
+        if c["outcome"] not in CONTESTATION_OUTCOMES:
+            errors.append(f"{cid}: esito non ammesso {c['outcome']!r}")
+        elif c["outcome"] != "In valutazione" and not c["decision_note"].strip():
+            errors.append(f"{cid}: decisione senza motivazione")
+    return errors
+
+
+def contestations_for(contestations: Iterable[Record], system_id: str | None = None,
+                      review_id: str | None = None) -> list[Record]:
+    """Contestazioni di un sistema o di una recensione, in ordine di data."""
+    return sorted((c for c in contestations
+                   if (system_id is None or c["system_id"] == system_id)
+                   and (review_id is None or c["review_id"] == review_id)), key=lambda c: c["date"])
+
+
+# ---------------------------------------------------------------------------
+# Ricerca nelle recensioni pubblicate (versione basica: filtri e testo)
+# ---------------------------------------------------------------------------
+
+MIN_SAMPLE = 5
+_SEARCH_FIELDS: tuple[str, ...] = ("comment", "reuse_intent", "user_warnings", "sector", "usage_domain_other",
+                                   "improvement_suggestions")
+
+
+def review_text(review: Record) -> str:
+    """Testo ricercabile di una recensione (campi liberi, note brevi, problemi osservati)."""
+    parts = [str(review.get(f) or "") for f in _SEARCH_FIELDS]
+    parts += list((review.get("rating_notes") or {}).values())
+    parts += list(review.get("observed_issues") or [])
+    return " ".join(parts).lower()
+
+
+def search_reviews(reviews: Iterable[Record], text: str = "", filters: Mapping[str, Iterable[Any]] | None = None,
+                   errors_only: bool = False) -> list[Record]:
+    """Filtri (OR nello stesso campo, AND tra campi) più ricerca testuale senza maiuscole.
+
+    ``main_functions`` è una lista: basta che una funzione scelta sia presente.
+    Con ``errors_only`` restano le recensioni con almeno un errore verificato.
+    """
+    filters = {k: list(v) for k, v in (filters or {}).items() if v}
+    functions = filters.pop("main_functions", [])
+    selected = filter_reviews(reviews, filters)
+    if functions:
+        selected = [r for r in selected if set(functions) & set(r["main_functions"])]
+    words = [w for w in (text or "").lower().split() if w]
+    if words:
+        selected = [r for r in selected if all(w in review_text(r) for w in words)]
+    if errors_only:
+        selected = [r for r in selected if count_errors(r) > 0]
+    return selected

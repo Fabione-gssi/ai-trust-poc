@@ -325,11 +325,18 @@ EDITORIAL_CHECK_NAMES: tuple[str, ...] = (
     "Verificabilità delle evidenze rispetto ai criteri C1–C3",
     "Assenza di dati personali o riservati",
     "Dichiarazione dei conflitti di interesse",
+    "Assenza di duplicati e recensioni coordinate",
 )
 
 
 def _checks(*outcomes: str) -> list[Record]:
-    """Associa in ordine gli esiti ai controlli editoriali standard."""
+    """Associa in ordine gli esiti ai controlli editoriali standard.
+
+    Il controllo automatico su duplicati e recensioni coordinate (l'ultimo) può essere omesso:
+    in quel caso risulta superato se il controllo preliminare è iniziato, altrimenti non eseguito.
+    """
+    if len(outcomes) == len(EDITORIAL_CHECK_NAMES) - 1:
+        outcomes = (*outcomes, "Non eseguito" if outcomes[0] == "Non eseguito" else "Superato")
     if len(outcomes) != len(EDITORIAL_CHECK_NAMES):
         raise ValueError("Numero di esiti diverso dal numero di controlli editoriali")
     return [{"check": name, "outcome": outcome} for name, outcome in zip(EDITORIAL_CHECK_NAMES, outcomes)]
@@ -1358,6 +1365,45 @@ _EXPERIMENTS: tuple[Record, ...] = (
 )
 
 # ---------------------------------------------------------------------------
+# Contestazioni dei fornitori (diritto di rettifica documentata)
+# ---------------------------------------------------------------------------
+
+_CONTESTATIONS: tuple[Record, ...] = (
+    {
+        "contestation_id": "CT-01",
+        "system_id": "SYS-04",
+        "review_id": "R25",
+        "date": "2026-10-12",
+        "provider_request": "Il fornitore sostiene che la versione 3.1 segnala sempre i documenti mancanti e chiede "
+                            "di rimuovere l'errore su C3.",
+        "outcome": "Respinta",
+        "decision_note": "L'errore su C3 è confermato dal confronto tra l'estratto allegato e la soluzione di "
+                         "riferimento. La recensione resta pubblicata; la replica del fornitore è pubblicata accanto.",
+    },
+    {
+        "contestation_id": "CT-02",
+        "system_id": "SYS-05",
+        "review_id": "R33",
+        "date": "2026-10-10",
+        "provider_request": "Il fornitore segnala che la gestione delle rettifiche dei bandi è stata corretta nella "
+                            "versione 1.0 e chiede di indicarlo.",
+        "outcome": "Rettifica accolta",
+        "decision_note": "Aggiunta una nota del fornitore: la recensione riguarda la versione 0.9 e resta invariata; "
+                         "la versione 1.0 non è ancora stata recensita.",
+    },
+    {
+        "contestation_id": "CT-03",
+        "system_id": "SYS-01",
+        "review_id": "R13",
+        "date": "2026-11-20",
+        "provider_request": "Il fornitore chiede di rivedere l'esito su C2, sostenendo che il conteggio includeva un "
+                            "partner associato ammesso dal bando.",
+        "outcome": "In valutazione",
+        "decision_note": "",
+    },
+)
+
+# ---------------------------------------------------------------------------
 # Accesso ai dati (copie, mai riferimenti agli originali)
 # ---------------------------------------------------------------------------
 
@@ -1402,3 +1448,8 @@ def load_protocols() -> list[Record]:
 def load_experiments() -> list[Record]:
     """Restituisce una copia delle prove sperimentali simulate."""
     return copy.deepcopy(list(_EXPERIMENTS))
+
+
+def load_contestations() -> list[Record]:
+    """Restituisce una copia delle contestazioni sintetiche dei fornitori."""
+    return copy.deepcopy(list(_CONTESTATIONS))

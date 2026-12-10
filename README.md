@@ -1,4 +1,4 @@
-# AI-TRUST – Proof of Concept v1.4
+# AI-TRUST – Proof of Concept v1.5
 
 > **AI-TRUST – PoC dimostrativa | Dati interamente sintetici | Non destinata a valutazioni reali dei sistemi IA**
 >
@@ -19,10 +19,30 @@ contestuale dei sistemi di IA e la **validazione metodologica delle recensioni**
 - si certifica la qualità del **processo di recensione**, non il sistema IA;
 - nessuna classifica e nessuna raccomandazione commerciale; le recensioni non ricevono punteggi;
 - recensioni e **prove sperimentali di laboratorio** (benchmark, red teaming) sono basi informative separate;
-  il **Trust Score**, in bozza, usa solo le prove concluse e riporta sempre la propria incertezza;
+  le prove sono mostrate **per dimensione**, con la loro incertezza, senza un punteggio unico;
 - ogni valutazione è contestualizzata (sistema, versione, compito, condizioni d'uso);
 - percezioni, evidenze, esiti delle verifiche e stato editoriale restano distinguibili;
-- nessuna pubblicazione automatica delle recensioni.
+- nessuna pubblicazione automatica delle recensioni;
+- il fornitore può chiedere una **rettifica documentata**, che non rimuove la recensione.
+
+La versione 1.5 allinea la PoC ai documenti di progetto: *Documento Ufficiale di Progetto v2.0* (luglio 2026),
+*Piano di fattibilità tecnico-economica v0.1* (24 novembre 2026) e commenti alla scheda (novembre 2026).
+
+- **Niente punteggio unico**: il Piano rinvia il Trust Score composito e chiede di non aggregare le dimensioni.
+  Le prove di laboratorio sono mostrate dimensione per dimensione (`logic.lab_profile`).
+- **Livelli di verifica** con il lessico del Piano: dichiarata (non verificata), confronto con evidenze, test
+  controllato. Le evidenze sono **estratti minimizzati e oscurati**, mai conversazioni intere.
+- Il caso del bando (C1–C3) è presentato come **esempio illustrativo** di test controllato, non come metodo
+  ufficiale.
+- **Contestazioni dei fornitori** (Documento Ufficiale, par. 23): 3 casi sintetici con esito e motivazione,
+  visibili nel catalogo e nell'area revisione.
+- Controllo automatico su **duplicati e recensioni coordinate** (Piano, WP4).
+- Nuova vista **Cerca nelle recensioni**: filtri, parole chiave e domande d'esempio (Piano, Appendice B).
+- Scheda: voci **proposte** dai commenti (A3, B1, B2) e domande facoltative E3 (suggerimenti) e F3 (servizio
+  simile), segnalate come «proposta».
+- Lessico del Documento Ufficiale: «recensione certificata», «revisori», «area revisione».
+- Viste ridotte da 7 a 6: «Come funziona» entra nella pagina iniziale; recensioni ricevute, contestazioni e
+  osservatorio sono riuniti nell'area revisione.
 
 La versione 1.1 recepisce la nota progettuale ENIA (dicembre 2026): Trust Score in
 bozza, benchmark e red teaming, separazione tra recensioni e risultati sperimentali, conflitti di interesse,
@@ -46,8 +66,8 @@ La versione 1.3 rende la PoC più divulgativa e interattiva:
 
 ```text
 ai-trust-poc/
-├── app.py               # Streamlit: navigazione, grafici interattivi, rendering delle 7 viste
-├── synthetic_data.py    # Dati sintetici deterministici (6 sistemi, dossier, 48 recensioni, 11 prove)
+├── app.py               # Streamlit: navigazione, grafici interattivi, rendering delle 6 viste
+├── synthetic_data.py    # Dati sintetici deterministici (6 sistemi, 48 recensioni, 11 prove, 3 contestazioni)
 ├── logic.py             # Funzioni pure: validazione, filtri, indicatori, sintesi pubbliche, workflow
 ├── test_logic.py        # Test automatici (unittest)
 ├── requirements.txt
@@ -62,22 +82,21 @@ Funzioni principali di `logic.py`: `validate_dataset`, `filter_reviews`, `filter
 `get_published_reviews`, `get_approved_reviews`, `calculate_kpis`, `summarize_subjective_ratings`,
 `summarize_verification_results`, `find_perception_gaps`, `workflow_stage_states`,
 `build_public_review_view`, `build_public_summary`, `validate_experiments`, `wilson_interval`,
-`summarize_experiments`, `compute_trust_score`, `perception_evidence_points`, `reviews_per_month`,
-`validate_submission`, `build_submission`.
+`summarize_experiments`, `lab_profile`, `perception_evidence_points`, `reviews_per_month`,
+`validate_submission`, `build_submission`, `validate_contestations`, `contestations_for`, `search_reviews`.
 
-## 4. Le sette viste
+## 4. Le sei viste
 
 | Area | Vista | Contenuto |
 |---|---|---|
-| Per tutti | **Inizia qui** | Che cos'è AI-TRUST in tre concetti (opinioni, verifiche, prove di laboratorio), quiz «ti fideresti?», 4 indicatori, punti di partenza. |
-| | **Esplora i sistemi** | Scelta del sistema (ordine alfabetico) e cinque schede: in breve, cosa dicono gli utenti (grafici delle stelle e dei giudizi), cosa ha verificato la redazione (spiegazione in tre passi e grafico degli esiti), recensioni pubblicate filtrabili per settore, scheda del sistema con informazioni dichiarate dal fornitore. |
-| | **Lascia una recensione** | La «Scheda di recensione (CL)», sezioni A–F, più un breve blocco su trasparenza e allegati (simulata, nessun salvataggio); controlli automatici sulle domande obbligatorie; la recensione entra nella coda della redazione con stato «Inviata» e criteri «non controllabili». |
-| | **Prove di laboratorio** | Benchmark e red teaming spiegati in breve; grafico dei risultati con intervallo di incertezza; Trust Score in bozza o motivi per cui non è calcolabile; esiti prova per prova; metodo. |
-| | **Come funziona** | Idee chiave e diagramma del processo, caso di prova con le tre domande, glossario, regole di verifica, quadro normativo e limiti. |
-| Area redazione (simulata) | **Recensioni ricevute** | Grafici per stato e per mese; tabella filtrabile in cui si **clicca una riga** per aprire scheda e percorso di validazione (fasi, linea del tempo interattiva, controlli, decisione). Include le recensioni inserite nella sessione. |
-| | **Osservatorio** | Indicatori filtrabili; grafico a bolle «percezione vs verifica» con la «zona sorpresa»; verifiche, opinioni, tipi di evidenza e familiarità con l'IA. |
+| Per tutti | **Inizia qui** | Che cos'è AI-TRUST in tre concetti (opinioni, verifiche, prove di laboratorio), 4 indicatori, punti di partenza e schede: quiz «ti fideresti?», come funziona (idee chiave e diagramma), esempio di verifica, glossario, regole e limiti. |
+| | **Esplora i sistemi** | Scelta del sistema (ordine alfabetico) e cinque schede: in breve, cosa dicono gli utenti, cosa hanno verificato i revisori, recensioni certificate filtrabili per ambito (con le repliche del fornitore), scheda del sistema con informazioni dichiarate, certificazioni esterne, prove di laboratorio e contestazioni. |
+| | **Cerca nelle recensioni** | Parole chiave e filtri (sistema, ambito, funzione, giudizio, verifica, solo errori) oppure domande d'esempio; avviso sotto 5 risultati; numerosità per sistema e giudizi. |
+| | **Lascia una recensione** | La «Scheda di recensione (CL)», sezioni A–F, con le voci e le domande proposte segnalate, più un breve blocco su trasparenza ed evidenze (simulata, nessun salvataggio). |
+| | **Prove di laboratorio** | Benchmark e red teaming; risultati per dimensione con intervallo di incertezza, senza punteggio unico; esiti prova per prova; metodo. |
+| Area revisione (simulata) | **Revisione e osservatorio** | Tre schede: recensioni ricevute (tabella in cui si clicca una riga per scheda e percorso di validazione), contestazioni dei fornitori, osservatorio con il grafico «percezione vs verifica». |
 
-La separazione tra area pubblica e redazione è **dimostrativa**: non esiste autenticazione né controllo degli
+La separazione tra area pubblica e area revisione è **dimostrativa**: non esiste autenticazione né controllo degli
 accessi.
 
 ## 5. Installazione e avvio
@@ -102,9 +121,9 @@ Il modulo e i record seguono la scheda allegata al progetto. Corrispondenza doma
 | Scheda | Campo | Valori |
 |---|---|---|
 | A1 Nome, A2 Versione, A4 Fornitore | `system_id`, `system_version` (anagrafica) | ripresi dal catalogo |
-| A3 Tipologia * | `system_type` (anagrafica) | Modello generativo · Applicazione verticale · Servizio integrato |
-| B1 Ambito di utilizzo * | `usage_domain`, `usage_domain_other` | Pubblica Amministrazione · Ricerca · Didattica · Giornalismo · Sanità · Legale · Altro (con descrizione) |
-| B2 Funzione principale * (multipla) | `main_functions` | Generazione testi · Sintesi · Analisi · Supporto decisionale · Altro |
+| A3 Tipologia * | `system_type` (anagrafica) | Modello generativo · Applicazione verticale · Servizio integrato · *proposte:* Agente · Sistema con RAG · AI multimodale · Automazione |
+| B1 Ambito di utilizzo * | `usage_domain`, `usage_domain_other` | Pubblica Amministrazione · Ricerca · Didattica · Giornalismo · Sanità · Legale · *proposte:* Finanza · Industria · Commercio · Consulenza · Altro (con descrizione) |
+| B2 Funzione principale * (multipla) | `main_functions` | Generazione testi · Sintesi · Analisi · Supporto decisionale · *proposte:* Classificazione · Estrazione dati · Altro |
 | B3 Frequenza d'uso * | `frequency_of_use` | Occasionale · Regolare · Intensiva |
 | C1 Tipologia di utente * | `user_type` | Principiante · Intermedio · Esperto |
 | C2 Familiarità con l'IA * | `ai_familiarity` | Bassa · Media · Alta |
@@ -114,15 +133,20 @@ Il modulo e i record seguono la scheda allegata al progetto. Corrispondenza doma
 | E2 Riutilizzeresti il sistema? | `reuse_intent` | testo libero |
 | F1 Giudizio complessivo * | `final_judgment` | Adatto allo scopo · Utilizzabile con cautela · Non adatto in questo contesto |
 | F2 Avvertenze per altri utenti | `user_warnings` | testo libero |
+| E3 Suggerimenti di miglioramento (*proposta*) | `improvement_suggestions` | testo libero, facoltativo |
+| F3 Servizio simile da consigliare (*proposta*) | `similar_service` | testo libero, facoltativo; non genera classifiche |
 
 Scelte interpretative da confermare con il gruppo di progetto:
 
 - **D4 e D6** seguono la scala della scheda (5 = eccellente): per D4 significa «nessun errore evidente», per D6
   «revisione umana minima». Il modulo lo indica nell'aiuto della domanda.
 - Le domande con * sono obbligatorie come nella scheda; per la sezione D è richiesta almeno una valutazione.
-- In coda al modulo restano tre domande **aggiunte dalla PoC** e indicate come tali: allegato dell'output
-  (necessario per la verifica dei criteri C1–C3), conflitti di interesse (nota progettuale ENIA) e conferma
-  dell'assenza di dati personali.
+- In coda al modulo restano tre domande **aggiunte dalla PoC** e indicate come tali: estratto oscurato
+  dell'output (necessario per il confronto con le fonti), conflitti di interesse (Documento Ufficiale, par. 22)
+  e conferma dell'assenza di dati personali.
+- Le voci e le domande «proposta» vengono dai commenti alla scheda: la PoC le accetta, ma vanno validate.
+- Resta da decidere se adottare la scheda più ampia dell'Appendice A del Piano di fattibilità (compito, esito,
+  tentativi, costo, verifica); la PoC segue l'Allegato A del Documento Ufficiale.
 - La data di osservazione non è chiesta: coincide con la data di invio.
 
 Rispetto alla v1.3 i dati sono stati convertiti in modo deterministico: frequenza (prima esperienza/occasionale
@@ -140,13 +164,14 @@ python -m unittest -v
 python -m compileall app.py synthetic_data.py logic.py test_logic.py
 ```
 
-I 79 test coprono: validità del dataset, unicità degli identificativi, integrità dei riferimenti, distribuzioni
+Gli 86 test coprono: validità del dataset, unicità degli identificativi, integrità dei riferimenti, distribuzioni
 di profili e stati, corrispondenza con la matrice di riferimento, filtri singoli/combinati/vuoti, esclusione
 delle recensioni non pubblicate, indicatori, conteggio delle verifiche, gestione dei criteri NV, valori
 mancanti, sottoinsiemi vuoti, stati del workflow, assenza di note interne nelle sintesi pubbliche, conflitti di
-interesse, prove sperimentali, intervalli di Wilson, valori del Trust Score, dataset ampliato, dati per i
+interesse, prove sperimentali, intervalli di Wilson, profili di laboratorio senza punteggio unico, dataset ampliato, dati per i
 grafici, vocabolari della scheda e inserimento simulato (domande obbligatorie, «Altro» senza descrizione,
-conflitti, dati personali anche nelle note brevi).
+conflitti, dati personali anche nelle note brevi), contestazioni, ricerca, voci proposte, controllo duplicati e
+domande E3/F3.
 
 Valori di riferimento del **nucleo R01–R12** (matrice del brief, invariati):
 
@@ -167,7 +192,9 @@ Valori di riferimento del **dataset completo**:
 | Approvate (incluse le pubblicate) / pubblicate | 35 / 30 (5 per sistema) |
 | Pubblicate con almeno un criterio verificato | 22 |
 | Controlli sui criteri nelle pubblicate | 60 (41 corretti, 19 con errore) |
-| Trust Score sperimentale (bozza) | LexiAI 72 (53–86), BandoAssist 84 (65–94), ScriviPA 74 (55–87), FondiFacile 70; DocuMind e TabulaAI non calcolabili |
+| Prove di laboratorio (accuratezza · robustezza) | LexiAI 77% · 65%; BandoAssist 83% · 85%; ScriviPA 80% · 65%; FondiFacile 70% · 70%; DocuMind 77% · dati insufficienti; TabulaAI 87% · dati insufficienti |
+| Contestazioni | 3 (1 respinta, 1 rettifica accolta, 1 in valutazione) |
+| Ricerca: «scadenza» / solo errori / funzione Sintesi | 6 / 15 / 9 recensioni su 30 certificate |
 
 ## 7. Dataset sintetico
 
@@ -191,7 +218,9 @@ a mano; R13–R48 sono descritte da una riga compatta e completate con testi sta
 - **Informazioni del fornitore** per ogni sistema, marcate come dichiarate e non verificate.
 - **Prove sperimentali**: protocolli P-BM-01 (benchmark, criteri C1–C3) e P-RT-01 (red teaming, casi RT1–RT2);
   undici prove EXP-01…EXP-11, 10 esecuzioni per item. La prova di red teaming su DocuMind è «In corso» e
-  TabulaAI non ha ancora una prova di red teaming: per questi due sistemi il Trust Score non è calcolabile.
+  TabulaAI non ha ancora una prova di red teaming: per questi due sistemi la robustezza ha dati insufficienti.
+- **Contestazioni**: CT-01 (ScriviPA, R25, respinta), CT-02 (FondiFacile, R33, rettifica accolta come nota del
+  fornitore), CT-03 (LexiAI, R13, in valutazione).
 
 ## 8. Regole di validazione e pubblicazione simulate
 
@@ -209,13 +238,14 @@ a mano; R13–R48 sono descritte da una riga compatta e completate con testi sta
 - La pubblicazione non dipende dal giudizio espresso; i conflitti di interesse dichiarati sono pubblicati con
   l'esperienza (`logic.REVIEW_VERIFICATION_POLICY`, mostrata nel catalogo).
 - **Inserimento simulato**: `build_submission` crea sempre un record «Inviata» con criteri «NV» (l'esito dei
-  criteri spetta alla redazione), dopo i controlli di `validate_submission`. Il record vive solo in
+  criteri spetta ai revisori), dopo i controlli di `validate_submission`. Il record vive solo in
   `st.session_state` e non entra mai nel catalogo pubblico.
-- **Trust Score (bozza)**: `compute_trust_score` riceve solo prove sperimentali di un sistema, mai recensioni.
+- **Prove di laboratorio**: `lab_profile` riceve solo prove sperimentali di un sistema, mai recensioni.
   Usa le prove «Conclusa»; per dimensione calcola la quota di verifiche superate con intervallo di Wilson al
-  95%; combina accuratezza (60%) e robustezza (40%); non è calcolato sotto 20 verifiche per dimensione;
-  è mostrato per un sistema alla volta, senza confronti tra sistemi. Non è una certificazione né una
-  valutazione di conformità.
+  95% e segnala «dati insufficienti» sotto 20 verifiche. **Non combina le dimensioni**: il Trust Score
+  composito è rinviato a un approfondimento metodologico. Mostrato per un sistema alla volta.
+- **Contestazioni**: `validate_contestations` ammette solo recensioni pubblicate del sistema indicato e richiede
+  una motivazione per ogni decisione; la recensione contestata resta pubblicata.
 
 ## 9. Funzionalità volutamente escluse
 
@@ -240,9 +270,9 @@ benchmark o red teaming, deployment automatico.
 - Un solo caso d'uso e un solo dossier; cinque esperienze pubblicate per sistema.
 - Le recensioni inserite con il modulo si perdono alla chiusura della scheda del browser.
 - Le viste per ruolo non sono un controllo di sicurezza.
-- Il Trust Score è una bozza metodologica su dati sintetici: pesi, soglia minima e dimensioni vanno validati
-  con partner scientifici. L'intervallo combinato è indicativo e sottostima l'incertezza (le verifiche di una
-  stessa esecuzione non sono indipendenti).
+- Le prove di laboratorio sono sintetiche: soglia minima e dimensioni vanno validate con partner scientifici;
+  gli intervalli sottostimano l'incertezza (le verifiche di una stessa esecuzione non sono indipendenti).
+- La ricerca è quella della versione basica (filtri e testo): nessun linguaggio naturale, nessun LLM.
 - Il quadro normativo riprende la nota progettuale ENIA: è un quadro di indirizzo, non un parere legale.
 - Interfaccia ottimizzata per schermo desktop; nessuna verifica formale di accessibilità (gli stati sono
   comunque accompagnati da etichette testuali e simboli, non solo dal colore).
@@ -251,7 +281,9 @@ benchmark o red teaming, deployment automatico.
 
 ## 12. Possibili evoluzioni (da discutere)
 
-- Confermare con il gruppo di progetto l'interpretazione di D4 e D6 e le domande aggiuntive della PoC.
+- Confermare con il gruppo di progetto l'interpretazione di D4 e D6, le domande aggiuntive e le voci proposte.
+- Scegliere tra la scheda dell'Allegato A e quella dell'Appendice A del Piano di fattibilità.
+- Decidere se e quando definire un indicatore composito (Trust Score).
 - Definire le regole editoriali reali (chi approva, con quali criteri, con quali tempi).
 - Aggiungere ulteriori casi d'uso e dossier di riferimento.
 - Valutare test di usabilità della scheda e del catalogo con utenti rappresentativi.
